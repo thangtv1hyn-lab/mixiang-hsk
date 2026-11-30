@@ -38,7 +38,7 @@ import {
   Award,
 } from 'lucide-react';
 import { Exam, Lesson } from './types/hsk';
-import { resolveCartoonAvatar } from './utils/cartoonAvatars';
+import { resolveCartoonAvatar, resolveSafeSiteImage } from './utils/cartoonAvatars';
 
 function MainAppContent() {
   const {
@@ -128,11 +128,17 @@ function MainAppContent() {
               onClick={() => handleNavClick('home', false)}
               className="flex items-center gap-3 text-left group cursor-pointer"
             >
-              {siteUIConfig.headerLogoUrl ? (
+              {resolveSafeSiteImage(siteUIConfig.headerLogoUrl, '') ? (
                 <div className="w-11 h-11 rounded-full bg-white border border-[#EAE5DC] overflow-hidden flex items-center justify-center shadow-xs transition-opacity group-hover:opacity-90 shrink-0">
                   <img
-                    src={siteUIConfig.headerLogoUrl}
+                    src={resolveSafeSiteImage(siteUIConfig.headerLogoUrl, '')}
                     alt={siteUIConfig.brandName || 'MiXiangg HSK'}
+                    onError={(e) => {
+                      const imgEl = e.currentTarget;
+                      if (imgEl.dataset.fallbackApplied) return;
+                      imgEl.dataset.fallbackApplied = '1';
+                      imgEl.src = '/assets/aistudio/logo_2cd38f9f.jpg';
+                    }}
                     className="w-full h-full object-contain"
                   />
                 </div>
@@ -373,8 +379,17 @@ function MainAppContent() {
               title="Về trang chủ MiXiangg HSK"
             >
               <img
-                src={siteUIConfig.footerLogoUrl || '/assets/aistudio/banner_d01a30da.jpg'}
+                src={resolveSafeSiteImage(
+                  siteUIConfig.footerLogoUrl,
+                  '/assets/aistudio/banner_d01a30da.jpg'
+                )}
                 alt="MiXiangg HSK Chinese Learning"
+                onError={(e) => {
+                  const imgEl = e.currentTarget;
+                  if (imgEl.dataset.fallbackApplied) return;
+                  imgEl.dataset.fallbackApplied = '1';
+                  imgEl.src = '/assets/aistudio/banner_d01a30da.jpg';
+                }}
                 className="h-20 sm:h-24 w-auto object-contain"
               />
             </button>

@@ -226,6 +226,24 @@
         "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
       },
       "required": ["primaryColor", "canvasColor", "brandName"]
+    },
+    "ConsultationLead": {
+      "title": "ConsultationLead",
+      "description": "Student course consultation registration submitted from homepage; contains PII (name, phone) so read/update/delete is strictly restricted to admins.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fullName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "phone": { "type": "string", "minLength": 6, "maxLength": 32 },
+        "targetLevel": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "schedule": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "note": { "type": "string", "maxLength": 500 },
+        "status": { "type": "string", "enum": ["new", "contacted", "enrolled", "cancelled"] },
+        "adminNote": { "type": "string", "maxLength": 1000 },
+        "createdAt": { "type": "string", "format": "date-time", "maxLength": 64 },
+        "updatedAt": { "type": "string", "format": "date-time", "maxLength": 64 }
+      },
+      "required": ["id", "fullName", "phone", "targetLevel", "schedule", "status", "createdAt"]
     }
   },
   "firestore": {
@@ -264,6 +282,10 @@
     "/siteConfig/{configId}": {
       "schema": { "$ref": "#/entities/SiteUIConfig" },
       "description": "Site theme, banners, and branding config; public read, admin-only write."
+    },
+    "/consultationLeads/{leadId}": {
+      "schema": { "$ref": "#/entities/ConsultationLead" },
+      "description": "Student consultation registrations with phone/name PII; validated create allowed for visitors, read/update/delete strictly admin-only."
     }
   }
 }

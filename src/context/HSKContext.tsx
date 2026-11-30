@@ -16,6 +16,7 @@ import {
   UserStatus,
   SiteUIConfig,
   ClassroomMomentItem,
+  ConsultationLead,
 } from '../types/hsk';
 import {
   INITIAL_COURSES,
@@ -66,6 +67,10 @@ import {
   adminDeleteUserFromFirestore,
   isCurrentFirebaseUserAdmin,
   seedInitialDataToFirestoreIfEmpty,
+  createConsultationLeadInFirestore,
+  fetchConsultationLeadsFromFirestore,
+  updateConsultationLeadInFirestore,
+  deleteConsultationLeadFromFirestore,
 } from '../services/firestoreService';
 
 interface HSKContextType {
@@ -164,6 +169,22 @@ interface HSKContextType {
   updateSiteUIConfig: (partial: Partial<SiteUIConfig>) => void;
   saveSiteUIConfigNow: (configOverride?: SiteUIConfig) => Promise<{ success: boolean; message?: string }>;
   resetSiteUIConfig: () => void;
+
+  // Consultation Registrations (Student Leads)
+  consultationLeads: ConsultationLead[];
+  submitConsultationLead: (input: {
+    fullName: string;
+    phone: string;
+    targetLevel: string;
+    schedule: string;
+    note?: string;
+  }) => Promise<{ success: boolean; message?: string; lead?: ConsultationLead }>;
+  updateConsultationLead: (
+    leadId: string,
+    partial: Partial<Pick<ConsultationLead, 'status' | 'adminNote'>>
+  ) => Promise<void>;
+  deleteConsultationLead: (leadId: string) => Promise<void>;
+  refreshConsultationLeads: () => Promise<void>;
 }
 
 const HSKContext = createContext<HSKContextType | undefined>(undefined);
@@ -230,7 +251,7 @@ export const DEFAULT_SITE_UI_CONFIG: SiteUIConfig = {
   heroTitleHighlight: 'Tự Nhiên & Chuẩn Nét',
   heroTitleLine3: 'Từ Con Số 0',
   heroDescription:
-    'Phương pháp giảng dạy trực quan, thực chiến dành riêng cho người mới bắt đầu. Tự tin giao tiếp và đạt HSK điểm cao trong 3 tháng.',
+    'Phương pháp giảng dạy trực quan, thực chiến dành riêng cho người mới bắt đầu. Tự tin giao tiếp và đạt HSK điểm cao trong 6 tháng.',
   heroCtaPrimary: 'Khám Phá Các Khóa Học',
   heroCtaSecondary: 'Học Thử Flashcard 3D',
   stat1Value: '45,000+',
@@ -397,11 +418,77 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [currentExam, setCurrentExam] = useState<Exam | null>(null);
   const [lastExamResult, setLastExamResult] = useState<ExamResult | null>(null);
 
+  // Helper: ensure built-in c-hsk1 always includes the complete 15-lesson Boya Elementary 1 curriculum
+  const mergeCoursesWithBuiltInBoya = (list: Course[]): Course[] => {
+    if (!Array.isArray(list) || list.length === 0) return INITIAL_COURSES;
+    const builtInBoya = INITIAL_COURSES.find((c) => c.id === 'c-hsk1');
+    if (!builtInBoya) return list;
+
+    let foundHsk1 = false;
+    const merged = list.map((course) => {
+      if (course.id !== 'c-hsk1') return course;
+      foundHsk1 = true;
+      const existingLessons = Array.isArray(course.lessons) ? course.lessons : [];
+      const hasLessonZero = existingLessons.some(
+        (l) => l.id === 'l-hsk1-0' || l.lessonNumber === 0
+      );
+      if (existingLessons.length >= builtInBoya.lessons.length && hasLessonZero) {
+        return course;
+      }
+      // Upgrade legacy 2-lesson or 15-lesson HSK 1 course to the full 16-lesson Boya HSK 1 course (Bài 0 – Bài 15) while preserving custom admin lessons
+      const builtInIds = new Set(builtInBoya.lessons.map((l) => l.id));
+      const customExtras = existingLessons.filter((l) => !builtInIds.has(l.id));
+      const combinedLessons = [...builtInBoya.lessons, ...customExtras].sort(
+        (a, b) => (a.lessonNumber ?? 0) - (b.lessonNumber ?? 0)
+      );
+      return {
+        ...course,
+        title: builtInBoya.title,
+        vietnameseTitle: builtInBoya.vietnameseTitle,
+        description: builtInBoya.description,
+        targetVocabCount: Math.max(course.targetVocabCount || 0, builtInBoya.targetVocabCount),
+        grammarPointsCount: Math.max(course.grammarPointsCount || 0, builtInBoya.grammarPointsCount),
+        lessons: combinedLessons,
+      };
+    });
+
+    return foundHsk1 ? merged : [builtInBoya, ...merged];
+  };
+
+  const mergeDecksWithBuiltInBoya = (list: VocabDeck[]): VocabDeck[] => {
+    if (!Array.isArray(list) || list.length === 0) return INITIAL_VOCAB_DECKS;
+    const builtInBoyaDeck = INITIAL_VOCAB_DECKS.find((d) => d.id === 'deck-boya-elem-1');
+    if (!builtInBoyaDeck) return list;
+
+    let foundBoyaDeck = false;
+    const merged = list.map((deck) => {
+      if (deck.id !== 'deck-boya-elem-1') return deck;
+      foundBoyaDeck = true;
+      const existingCards = Array.isArray(deck.cards) ? deck.cards : [];
+      if (existingCards.length >= (builtInBoyaDeck.cards?.length || 0)) {
+        return deck;
+      }
+      const seenWords = new Set((builtInBoyaDeck.cards || []).map((c) => c.word));
+      const customCards = existingCards.filter((c) => !seenWords.has(c.word));
+      const combinedCards = [...(builtInBoyaDeck.cards || []), ...customCards];
+      return {
+        ...deck,
+        title: builtInBoyaDeck.title,
+        vietnameseTitle: builtInBoyaDeck.vietnameseTitle,
+        description: builtInBoyaDeck.description,
+        cardCount: combinedCards.length,
+        cards: combinedCards,
+      };
+    });
+
+    return foundBoyaDeck ? merged : [...merged, builtInBoyaDeck];
+  };
+
   // Data states with LocalStorage persistence
   const [courses, setCourses] = useState<Course[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_PREFIX + 'courses');
-      return saved ? JSON.parse(saved) : INITIAL_COURSES;
+      return saved ? mergeCoursesWithBuiltInBoya(JSON.parse(saved)) : INITIAL_COURSES;
     } catch {
       return INITIAL_COURSES;
     }
@@ -428,7 +515,7 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [vocabDecks, setVocabDecks] = useState<VocabDeck[]>(() => {
     try {
       const saved = localStorage.getItem(STORAGE_KEY_PREFIX + 'decks');
-      return saved ? JSON.parse(saved) : INITIAL_VOCAB_DECKS;
+      return saved ? mergeDecksWithBuiltInBoya(JSON.parse(saved)) : INITIAL_VOCAB_DECKS;
     } catch {
       return INITIAL_VOCAB_DECKS;
     }
@@ -472,9 +559,14 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const saved = localStorage.getItem(STORAGE_KEY_PREFIX + 'site_ui_config_v2');
       if (saved) {
         const parsed = JSON.parse(saved);
+        const normalizedHeroDescription =
+          typeof parsed.heroDescription === 'string'
+            ? parsed.heroDescription.replace(/điểm cao trong 3 tháng/gi, 'điểm cao trong 6 tháng')
+            : DEFAULT_SITE_UI_CONFIG.heroDescription;
         return {
           ...DEFAULT_SITE_UI_CONFIG,
           ...parsed,
+          heroDescription: normalizedHeroDescription,
           classroomMoments:
             Array.isArray(parsed.classroomMoments) && parsed.classroomMoments.length > 0
               ? parsed.classroomMoments
@@ -484,6 +576,17 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return DEFAULT_SITE_UI_CONFIG;
     } catch {
       return DEFAULT_SITE_UI_CONFIG;
+    }
+  });
+
+  const [consultationLeads, setConsultationLeads] = useState<ConsultationLead[]>(() => {
+    try {
+      const saved = localStorage.getItem(STORAGE_KEY_PREFIX + 'consultation_leads_v1');
+      if (!saved) return [];
+      const parsed = JSON.parse(saved);
+      return Array.isArray(parsed) ? parsed : [];
+    } catch {
+      return [];
     }
   });
 
@@ -606,6 +709,110 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     persistAdminFirestore(() => saveSiteConfigToFirestore(DEFAULT_SITE_UI_CONFIG), 'siteConfig:reset');
   };
 
+  const mergeConsultationLeads = (
+    localList: ConsultationLead[],
+    cloudList: ConsultationLead[]
+  ): ConsultationLead[] => {
+    const byId = new Map<string, ConsultationLead>();
+    for (const item of localList) {
+      byId.set(item.id, item);
+    }
+    for (const item of cloudList) {
+      byId.set(item.id, item);
+    }
+    return Array.from(byId.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  };
+
+  const refreshConsultationLeads = async () => {
+    const cloudLeads = await fetchConsultationLeadsFromFirestore();
+    if (cloudLeads.length > 0) {
+      setConsultationLeads((prev) => mergeConsultationLeads(prev, cloudLeads));
+    }
+  };
+
+  const submitConsultationLead = async (input: {
+    fullName: string;
+    phone: string;
+    targetLevel: string;
+    schedule: string;
+    note?: string;
+  }): Promise<{ success: boolean; message?: string; lead?: ConsultationLead }> => {
+    const trimmedName = input.fullName.trim();
+    const trimmedPhone = input.phone.trim();
+    if (!trimmedName) {
+      return { success: false, message: 'Vui lòng nhập họ và tên học viên.' };
+    }
+    if (trimmedPhone.length < 6) {
+      return { success: false, message: 'Vui lòng nhập số điện thoại / Zalo hợp lệ (ít nhất 6 ký tự).' };
+    }
+
+    const nowIso = new Date().toISOString();
+    const randSuffix = Math.random().toString(36).slice(2, 7);
+    const newLead: ConsultationLead = {
+      id: `lead-${Date.now()}-${randSuffix}`,
+      fullName: trimmedName.slice(0, 120),
+      phone: trimmedPhone.slice(0, 32),
+      targetLevel: (input.targetLevel || 'HSK 1 - Người mới bắt đầu').trim().slice(0, 120),
+      schedule: (input.schedule || 'Ca tối (19:30 - 21:00)').trim().slice(0, 120),
+      note: input.note?.trim() ? input.note.trim().slice(0, 500) : undefined,
+      status: 'new',
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    setConsultationLeads((prev) => [newLead, ...prev]);
+
+    try {
+      await createConsultationLeadInFirestore(newLead);
+    } catch (err) {
+      console.warn('Cloud Firestore consultation lead create notice:', err);
+    }
+
+    return {
+      success: true,
+      message: 'Đăng ký tư vấn thành công!',
+      lead: newLead,
+    };
+  };
+
+  const updateConsultationLead = async (
+    leadId: string,
+    partial: Partial<Pick<ConsultationLead, 'status' | 'adminNote'>>
+  ) => {
+    const updatedAt = new Date().toISOString();
+    let updatedLead: ConsultationLead | null = null;
+
+    setConsultationLeads((prev) =>
+      prev.map((lead) => {
+        if (lead.id !== leadId) return lead;
+        updatedLead = {
+          ...lead,
+          ...partial,
+          updatedAt,
+        };
+        return updatedLead;
+      })
+    );
+
+    if (updatedLead) {
+      const targetLead = updatedLead;
+      persistAdminFirestore(
+        () => updateConsultationLeadInFirestore(targetLead),
+        `consultationLeads:update:${leadId}`
+      );
+    }
+  };
+
+  const deleteConsultationLead = async (leadId: string) => {
+    setConsultationLeads((prev) => prev.filter((lead) => lead.id !== leadId));
+    persistAdminFirestore(
+      () => deleteConsultationLeadFromFirestore(leadId),
+      `consultationLeads:delete:${leadId}`
+    );
+  };
+
   // Apply dynamic UI theme tokens to root document
   useEffect(() => {
     const root = document.documentElement;
@@ -668,6 +875,13 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     safeSetItem(STORAGE_KEY_PREFIX + 'app_users', JSON.stringify(appUsers));
   }, [appUsers]);
 
+  useEffect(() => {
+    safeSetItem(
+      STORAGE_KEY_PREFIX + 'consultation_leads_v1',
+      JSON.stringify(consultationLeads)
+    );
+  }, [consultationLeads]);
+
   // 1. Primary Cloud Firestore load for public catalogs (courses, lessons, 3,000+ vocab cards, exams, forum, site UI)
   useEffect(() => {
     let active = true;
@@ -684,14 +898,15 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       if (cRes.status === 'fulfilled' && cRes.value.length > 0) {
         firestoreLoadedRef.current.courses = true;
-        setCourses(cRes.value);
+        setCourses(mergeCoursesWithBuiltInBoya(cRes.value));
       }
 
       if (dRes.status === 'fulfilled' && dRes.value.length > 0) {
         firestoreLoadedRef.current.decks = true;
-        setVocabDecks(dRes.value);
+        const mergedDecks = mergeDecksWithBuiltInBoya(dRes.value);
+        setVocabDecks(mergedDecks);
         // Flatten deck cards into global vocabularies pool so dictionary/games stay in sync across 3,000+ cards
-        const deckCards = dRes.value.flatMap((d) => d.cards || []);
+        const deckCards = mergedDecks.flatMap((d) => d.cards || []);
         if (deckCards.length > 0) {
           setVocabularies((prev) => {
             const seen = new Set(deckCards.map((c) => c.id));
@@ -714,10 +929,18 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (sRes.status === 'fulfilled' && sRes.value) {
         firestoreLoadedRef.current.siteConfig = true;
         const remoteConfig = sRes.value;
+        const normalizedRemoteHeroDescription =
+          typeof remoteConfig.heroDescription === 'string'
+            ? remoteConfig.heroDescription.replace(
+                /điểm cao trong 3 tháng/gi,
+                'điểm cao trong 6 tháng'
+              )
+            : DEFAULT_SITE_UI_CONFIG.heroDescription;
         setSiteUIConfig((prev) => ({
           ...DEFAULT_SITE_UI_CONFIG,
           ...prev,
           ...remoteConfig,
+          heroDescription: normalizedRemoteHeroDescription,
           classroomMoments:
             Array.isArray(remoteConfig.classroomMoments) && remoteConfig.classroomMoments.length > 0
               ? remoteConfig.classroomMoments
@@ -827,6 +1050,16 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           } catch (userListErr) {
             console.warn('Cloud Firestore users list notice:', userListErr);
           }
+
+          // Load student consultation registrations from Cloud Firestore for Admin/Teacher follow-up
+          try {
+            const cloudLeads = await fetchConsultationLeadsFromFirestore();
+            if (cloudLeads.length > 0) {
+              setConsultationLeads((prev) => mergeConsultationLeads(prev, cloudLeads));
+            }
+          } catch (leadsErr) {
+            console.warn('Cloud Firestore consultation leads notice:', leadsErr);
+          }
         }
       } catch (err) {
         console.warn('Firebase Auth Firestore sync notice:', err);
@@ -863,7 +1096,7 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
         if (!firestoreLoadedRef.current.courses && cRes.status === 'fulfilled' && cRes.value.ok) {
           const cData = await cRes.value.json();
-          if (Array.isArray(cData) && cData.length > 0) setCourses(cData);
+          if (Array.isArray(cData) && cData.length > 0) setCourses(mergeCoursesWithBuiltInBoya(cData));
         }
         if (!firestoreLoadedRef.current.exams && eRes.status === 'fulfilled' && eRes.value.ok) {
           const eData = await eRes.value.json();
@@ -878,7 +1111,7 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!firestoreLoadedRef.current.decks && dRes.status === 'fulfilled' && dRes.value.ok) {
           const dData = await dRes.value.json();
           if (Array.isArray(dData) && dData.length > 0) {
-            setVocabDecks(dData);
+            setVocabDecks(mergeDecksWithBuiltInBoya(dData));
           }
         }
         if (!firestoreLoadedRef.current.forum && fRes.status === 'fulfilled' && fRes.value.ok) {
@@ -2336,6 +2569,11 @@ export const HSKProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateSiteUIConfig,
         saveSiteUIConfigNow,
         resetSiteUIConfig,
+        consultationLeads,
+        submitConsultationLead,
+        updateConsultationLead,
+        deleteConsultationLead,
+        refreshConsultationLeads,
       }}
     >
       {children}

@@ -18,6 +18,7 @@ import {
 import { useHSK, DEFAULT_CLASSROOM_MOMENTS } from '../context/HSKContext';
 import { HSKLevel } from '../types/hsk';
 import { speakChinese } from '../utils/audioSpeech';
+import { resolveSafeSiteImage } from '../utils/cartoonAvatars';
 
 interface IndexHomeViewProps {
   onOpenGoogleAuth: () => void;
@@ -48,6 +49,7 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
     setActiveLevel,
     isAuthenticated,
     siteUIConfig,
+    submitConsultationLead,
   } = useHSK();
 
   // Stroke animation state for "米"
@@ -61,8 +63,11 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
     phone: '',
     targetLevel: 'HSK 1 - Người mới bắt đầu',
     schedule: 'Ca tối (19:30 - 21:00)',
+    note: '',
   });
   const [consultSubmitted, setConsultSubmitted] = useState(false);
+  const [isSubmittingConsult, setIsSubmittingConsult] = useState(false);
+  const [consultError, setConsultError] = useState<string | null>(null);
 
   // Poster Lightbox Modal
   const [zoomedPoster, setZoomedPoster] = useState<{ url: string; caption: string } | null>(null);
@@ -86,6 +91,16 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
   const closeConsultModal = () => {
     setIsConsultModalOpen(false);
     setConsultSubmitted(false);
+    setConsultError(null);
+    if (consultSubmitted) {
+      setConsultForm({
+        fullName: '',
+        phone: '',
+        targetLevel: 'HSK 1 - Người mới bắt đầu',
+        schedule: 'Ca tối (19:30 - 21:00)',
+        note: '',
+      });
+    }
     onCloseExternalConsultation?.();
   };
 
@@ -167,34 +182,69 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
   const admissionPosters = [
     {
       id: 'poster-1',
-      url:
-        siteUIConfig.poster1Url ||
-        '/assets/aistudio/1794493556654_2645543663410262361_g4922351168579610784_e99743bc4875704f02020ec30504d074_7a96f4ba.jpg',
+      url: resolveSafeSiteImage(
+        siteUIConfig.poster1Url,
+        '/assets/aistudio/1794493556654_2645543663410262361_g4922351168579610784_e99743bc4875704f02020ec30504d074_7a96f4ba.jpg'
+      ),
       caption:
         siteUIConfig.poster1Caption ||
         'Tuyển sinh Lớp Tiếng Trung Boya Sơ Cấp 1 — Giảng viên Nguyễn Thị Minh Hương',
     },
     {
       id: 'poster-2',
-      url:
-        siteUIConfig.poster2Url ||
-        '/assets/aistudio/1794493556657_2645543663410262361_g4922351168579610784_dce6dc1e88bf0bec69888aec30c627a0_f9b8c805.jpg',
+      url: resolveSafeSiteImage(
+        siteUIConfig.poster2Url,
+        '/assets/aistudio/1794493556657_2645543663410262361_g4922351168579610784_dce6dc1e88bf0bec69888aec30c627a0_f9b8c805.jpg'
+      ),
       caption:
         siteUIConfig.poster2Caption ||
         'Thông báo Tuyển sinh Khóa Học Tiếng Trung Online & Offline — MiXiangg HSK',
     },
   ];
 
-  // Classroom Moments from siteUIConfig (customizable in Admin UI Editor)
-  const classroomMoments =
+  // Classroom Moments from siteUIConfig (with automatic safe fallback for corrupted legacy Base64 images)
+  const rawClassroomMoments =
     Array.isArray(siteUIConfig.classroomMoments) && siteUIConfig.classroomMoments.length > 0
       ? siteUIConfig.classroomMoments
       : DEFAULT_CLASSROOM_MOMENTS;
 
-  const handleConsultSubmit = (e: React.FormEvent) => {
+  const classroomMoments = rawClassroomMoments.map((item, idx) => {
+    const defaultImg =
+      DEFAULT_CLASSROOM_MOMENTS[idx % DEFAULT_CLASSROOM_MOMENTS.length]?.image ||
+      '/assets/aistudio/image_f2d52981.png';
+    return {
+      ...item,
+      image: resolveSafeSiteImage(item.image, defaultImg),
+      fallbackImage: defaultImg,
+    };
+  });
+
+  const handleConsultSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!consultForm.fullName.trim() || !consultForm.phone.trim()) return;
-    setConsultSubmitted(true);
+    setConsultError(null);
+    const trimmedName = consultForm.fullName.trim();
+    const trimmedPhone = consultForm.phone.trim();
+    if (!trimmedName || trimmedPhone.length < 6) {
+      setConsultError('Vui lòng nhập đầy đủ họ tên và số điện thoại / Zalo hợp lệ (ít nhất 6 số).');
+      return;
+    }
+    setIsSubmittingConsult(true);
+    try {
+      const res = await submitConsultationLead({
+        fullName: trimmedName,
+        phone: trimmedPhone,
+        targetLevel: consultForm.targetLevel,
+        schedule: consultForm.schedule,
+        note: consultForm.note,
+      });
+      if (!res.success) {
+        setConsultError(res.message || 'Không thể gửi đăng ký. Vui lòng thử lại.');
+        return;
+      }
+      setConsultSubmitted(true);
+    } finally {
+      setIsSubmittingConsult(false);
+    }
   };
 
   return (
@@ -411,16 +461,6 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
                       <span>Xem nét viết</span>
                     </button>
                   </div>
-                </div>
-
-                {/* Meaning Callout Box */}
-                <div className="mt-5 p-4 rounded-2xl bg-[#F9F8F6] border border-[#EFECE6] text-left space-y-1">
-                  <div className="text-[12px] font-extrabold text-[#1C1E21]">
-                    💡 Ý nghĩa tên gọi MiXiangg (米香 - Mễ Hương):
-                  </div>
-                  <p className="text-[12px] font-bold text-[#686B72] leading-relaxed">
-                    &ldquo;Mùi thơm của hạt gạo&rdquo;, tượng trưng cho sự mộc mạc, gần gũi và là gốc rễ dinh dưỡng nuôi lớn người học tiếng Trung từ những bước đầu tiên.
-                  </p>
                 </div>
               </div>
             </div>
@@ -640,6 +680,12 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
                       alt={item.title}
                       loading="lazy"
                       referrerPolicy="no-referrer"
+                      onError={(e) => {
+                        const imgEl = e.currentTarget;
+                        if (imgEl.dataset.fallbackApplied) return;
+                        imgEl.dataset.fallbackApplied = '1';
+                        imgEl.src = item.fallbackImage;
+                      }}
                       className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                     />
                   </div>
@@ -841,6 +887,28 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
                   </div>
                 </div>
 
+                <div>
+                  <label className="block text-[13px] font-bold text-[#1C1E21] mb-1">
+                    Ghi chú / Mục tiêu học (không bắt buộc)
+                  </label>
+                  <textarea
+                    rows={2}
+                    maxLength={500}
+                    value={consultForm.note}
+                    onChange={(e) =>
+                      setConsultForm({ ...consultForm, note: e.target.value })
+                    }
+                    placeholder="Ví dụ: Em mới bắt đầu từ con số 0, muốn thi HSK 3 trong 6 tháng tới..."
+                    className="w-full px-4 py-2.5 rounded-xl border border-[#EAE5DC] bg-[#FDFBF7] text-[13.5px] focus:outline-none focus:border-[#C85A43] resize-none"
+                  />
+                </div>
+
+                {consultError && (
+                  <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 text-[13px] font-semibold">
+                    {consultError}
+                  </div>
+                )}
+
                 <div className="pt-2 flex flex-col sm:flex-row items-center justify-between gap-3">
                   <a
                     href="tel:0378105999"
@@ -852,9 +920,10 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
 
                   <button
                     type="submit"
-                    className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#C85A43] hover:bg-[#B24A34] text-white font-bold text-[14px] shadow-sm cursor-pointer"
+                    disabled={isSubmittingConsult}
+                    className="w-full sm:w-auto px-6 py-3 rounded-xl bg-[#C85A43] hover:bg-[#B24A34] text-white font-bold text-[14px] shadow-sm cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed"
                   >
-                    Nhận Tư Vấn &amp; Quà Tặng
+                    {isSubmittingConsult ? 'Đang gửi đăng ký...' : 'Nhận Tư Vấn & Quà Tặng'}
                   </button>
                 </div>
               </form>
@@ -877,8 +946,15 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
           >
             <div className="relative aspect-16/10 bg-[#F5F0E6]">
               <img
-                src={activeMoment.image}
+                src={resolveSafeSiteImage(activeMoment.image, DEFAULT_CLASSROOM_MOMENTS[0].image)}
                 alt={activeMoment.title}
+                referrerPolicy="no-referrer"
+                onError={(e) => {
+                  const imgEl = e.currentTarget;
+                  if (imgEl.dataset.fallbackApplied) return;
+                  imgEl.dataset.fallbackApplied = '1';
+                  imgEl.src = DEFAULT_CLASSROOM_MOMENTS[0].image;
+                }}
                 className="w-full h-full object-cover"
               />
               <button

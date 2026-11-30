@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   BookOpen,
   CheckCircle2,
@@ -25,10 +25,17 @@ import {
   Eye,
   EyeOff,
   RotateCcw,
+  Award,
+  Shuffle,
+  AlertTriangle,
+  Trophy,
+  Lock,
 } from 'lucide-react';
+import confetti from 'canvas-confetti';
 import { useHSK } from '../context/HSKContext';
-import { Course, HSKLevel, Lesson } from '../types/hsk';
+import { Course, HSKLevel, Lesson, PracticeQuestion } from '../types/hsk';
 import { VocabIllustration } from './VocabIllustration';
+import { CompletionSealStamp } from './CompletionSealStamp';
 import { speakChinese } from '../utils/audioSpeech';
 
 interface CoursesViewProps {
@@ -48,7 +55,129 @@ interface CourseNoteItem {
   isPinned?: boolean;
 }
 
+interface CourseFinalExamRecord {
+  courseId: string;
+  attemptsCount: number; // Total submitted attempts (1 initial + retakes)
+  retakesUsed: number; // 0..5 retakes used
+  bestScore: number; // 0..10 scale
+  lastScore: number | null; // 0..10 scale
+  passed: boolean; // true when bestScore >= 7.0
+  completedAt?: string;
+}
+
+interface ShuffledExamQuestion extends PracticeQuestion {
+  lessonNumber: number;
+  lessonTitle: string;
+}
+
 const NOTES_STORAGE_KEY = 'mixiang_hsk_course_notes_v1';
+const FINAL_EXAM_STORAGE_KEY = 'mixiang_hsk_course_final_exam_v1';
+const PASSING_SCORE_10 = 7.0;
+const MAX_RETAKES = 5;
+const FINAL_EXAM_QUESTION_COUNT = 10;
+
+function fisherYatesShuffle<T>(items: T[]): T[] {
+  const arr = [...items];
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function stripOptionPrefix(opt: string): string {
+  return opt.replace(/^[A-D]\.\s*/i, '').trim();
+}
+
+function buildShuffledCourseExamQuestions(course: Course): ShuffledExamQuestion[] {
+  const sortedLessons = (course.lessons || [])
+    .slice()
+    .sort((a, b) => (a.lessonNumber ?? 0) - (b.lessonNumber ?? 0));
+
+  const rawPool: ShuffledExamQuestion[] = [];
+
+  sortedLessons.forEach((lesson) => {
+    (lesson.practiceQuestions || []).forEach((pq) => {
+      if (Array.isArray(pq.options) && pq.options.length >= 2) {
+        rawPool.push({
+          ...pq,
+          lessonNumber: lesson.lessonNumber ?? 0,
+          lessonTitle: lesson.vietnameseTitle,
+        });
+      }
+    });
+  });
+
+  // Fallback: synthesize vocab questions if a course has fewer than FINAL_EXAM_QUESTION_COUNT practice questions
+  const allVocabs = sortedLessons.flatMap((l) =>
+    (l.vocabulary || []).map((v) => ({
+      vocab: v,
+      lessonNumber: l.lessonNumber ?? 0,
+      lessonTitle: l.vietnameseTitle,
+    }))
+  );
+
+  if (rawPool.length < FINAL_EXAM_QUESTION_COUNT && allVocabs.length >= 4) {
+    allVocabs.forEach((entry, idx) => {
+      const distractors = fisherYatesShuffle(
+        allVocabs.filter((other) => other.vocab.id !== entry.vocab.id)
+      )
+        .slice(0, 3)
+        .map((d) => d.vocab.meaning);
+      if (distractors.length === 3) {
+        rawPool.push({
+          id: `synth-exam-${course.id}-${entry.vocab.id}-${idx}`,
+          type: 'single_choice',
+          question: `Từ vựng “${entry.vocab.word}” (${entry.vocab.pinyin}) có nghĩa tiếng Việt là gì?`,
+          options: [entry.vocab.meaning, ...distractors],
+          correctAnswer: 0,
+          explanation: `“${entry.vocab.word}” (${entry.vocab.pinyin}) nghĩa là: ${entry.vocab.meaning}. Ví dụ: ${entry.vocab.exampleSentence} (${entry.vocab.exampleMeaning}).`,
+          lessonNumber: entry.lessonNumber,
+          lessonTitle: entry.lessonTitle,
+        });
+      }
+    });
+  }
+
+  // Always guarantee at least 1 question from Bài 0 (Nhập môn Ngữ âm) if the course has Bài 0
+  const lessonZeroQuestions = fisherYatesShuffle(
+    rawPool.filter((q) => q.lessonNumber === 0)
+  );
+  const otherLessonQuestions = fisherYatesShuffle(
+    rawPool.filter((q) => q.lessonNumber !== 0)
+  );
+
+  let selectedQuestions: ShuffledExamQuestion[] = [];
+  if (lessonZeroQuestions.length > 0) {
+    const zeroPick = lessonZeroQuestions.slice(0, Math.min(2, lessonZeroQuestions.length));
+    const remainingNeeded = Math.max(0, FINAL_EXAM_QUESTION_COUNT - zeroPick.length);
+    selectedQuestions = fisherYatesShuffle([
+      ...zeroPick,
+      ...otherLessonQuestions.slice(0, remainingNeeded),
+    ]);
+  } else {
+    selectedQuestions = fisherYatesShuffle(rawPool).slice(0, FINAL_EXAM_QUESTION_COUNT);
+  }
+
+  const letters = ['A', 'B', 'C', 'D'];
+  return selectedQuestions.map((q, idx) => {
+    const cleanOptions = q.options.map((opt, optIdx) => ({
+      text: stripOptionPrefix(opt),
+      isCorrect: optIdx === q.correctAnswer,
+    }));
+    const shuffledOpts = fisherYatesShuffle(cleanOptions);
+    const newCorrectIndex = Math.max(
+      0,
+      shuffledOpts.findIndex((o) => o.isCorrect)
+    );
+    return {
+      ...q,
+      id: `${q.id}-attempt-q${idx}`,
+      options: shuffledOpts.map((o, oIdx) => `${letters[oIdx] || String(oIdx + 1)}. ${o.text}`),
+      correctAnswer: newCorrectIndex,
+    };
+  });
+}
 
 const COURSE_COVER_BY_LEVEL: Record<HSKLevel, string> = {
   'HSK 1': '/assets/aistudio/hsk1_2aed1171.png',
@@ -65,20 +194,20 @@ const DEFAULT_COURSE_NOTES: CourseNoteItem[] = [
   {
     id: 'note-default-1',
     courseId: 'c-hsk1',
-    lessonTitle: 'Bài 1: Làm quen & Chào hỏi cơ bản',
-    title: 'Quy tắc biến điệu hai thanh 3 đi liền nhau',
+    lessonTitle: 'Bài 0: Nhập môn Ngữ âm — Thanh mẫu, Vận mẫu, 4 Thanh điệu & Quy tắc biến điệu',
+    title: 'Quy tắc biến điệu Thanh 3, 不 (bù) và 一 (yī)',
     content:
-      'Khi hai chữ mang thanh 3 đứng liền nhau (ví dụ: 你好 nǐ hǎo, 很好 hěn hǎo), chữ thứ nhất sẽ đọc biến điệu thành thanh 2 (ní hǎo, hén hǎo), nhưng khi viết Pinyin vẫn giữ nguyên dấu thanh 3.',
+      '1) Hai thanh 3 đi liền nhau (3+3) ➔ âm đầu đọc thành thanh 2 (你好 ní hǎo, 很好 hén hǎo).\n2) 不 (bù) đứng trước thanh 4 đọc thành thanh 2 (不是 bú shì, 不客气 bú kèqi).\n3) 一 (yī) đứng trước thanh 1/2/3 đọc thành thanh 4 (一天 yì tiān, 一起 yìqǐ); đứng trước thanh 4 đọc thành thanh 2 (一个 yí gè).',
     createdAt: 'Ghi chú trọng tâm',
     isPinned: true,
   },
   {
     id: 'note-default-2',
     courseId: 'c-hsk1',
-    lessonTitle: 'Bài 2: Lời cảm ơn và xin lỗi trong đời sống',
-    title: 'Biến điệu của phó từ phủ định 不 (bù)',
+    lessonTitle: 'Bài 2: Quốc tịch & Quê quán (Boya Bài 2)',
+    title: 'Hỏi quốc tịch và quê quán với 哪 (nǎ)',
     content:
-      'Chữ 不 (bù) bình thường mang thanh 4. Tuy nhiên khi đứng trước một âm tiết mang thanh 4 khác (như 是 shì, 客气 kèqi), chữ 不 sẽ đọc thành thanh 2: 不是 (bú shì), 不客气 (bú kèqi).',
+      '你是哪国人？(Bạn là người nước nào?) ≠ 你是哪儿人？(Bạn là người vùng/thành phố nào?). Thêm 儿 (er) sau 哪 sẽ chuyển đại từ thành từ chỉ địa điểm.',
     createdAt: 'Ghi chú trọng tâm',
     isPinned: false,
   },
@@ -110,6 +239,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
     setShowPinyin,
     markVocabMastered,
     markVocabLearning,
+    completeLesson,
   } = useHSK();
 
   // State: null = Course List Page; string = Inside a selected Course Learning Workspace
@@ -118,7 +248,9 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
 
   // Inside Course Learning Workspace states
-  const [activeCourseTag, setActiveCourseTag] = useState<'syllabus' | 'vocab' | 'notes'>('syllabus');
+  const [activeCourseTag, setActiveCourseTag] = useState<
+    'syllabus' | 'vocab' | 'notes' | 'final-exam'
+  >('syllabus');
   const [selectedLessonFilter, setSelectedLessonFilter] = useState<string>('ALL');
   const [vocabSearchQuery, setVocabSearchQuery] = useState('');
   const [expandedLessonId, setExpandedLessonId] = useState<string | null>(null);
@@ -127,6 +259,36 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
   >({});
   const [playingAudioId, setPlayingAudioId] = useState<string | null>(null);
   const [inlineQuizAnswers, setInlineQuizAnswers] = useState<{ [qId: string]: number }>({});
+
+  // Course Final Exam state persisted in localStorage
+  const [finalExamRecords, setFinalExamRecords] = useState<
+    Record<string, CourseFinalExamRecord>
+  >(() => {
+    try {
+      const saved = localStorage.getItem(FINAL_EXAM_STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (parsed && typeof parsed === 'object') return parsed;
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return {};
+  });
+
+  const [examQuestions, setExamQuestions] = useState<ShuffledExamQuestion[]>([]);
+  const [examAnswers, setExamAnswers] = useState<Record<string, number>>({});
+  const [examSubmitted, setExamSubmitted] = useState<boolean>(false);
+  const [examShuffleGeneration, setExamShuffleGeneration] = useState<number>(1);
+  const [showExamPassOverlay, setShowExamPassOverlay] = useState<boolean>(false);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(FINAL_EXAM_STORAGE_KEY, JSON.stringify(finalExamRecords));
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [finalExamRecords]);
 
   // Course Notes state persisted in localStorage
   const [courseNotes, setCourseNotes] = useState<CourseNoteItem[]>(() => {
@@ -169,38 +331,87 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
     setPlayingAudioId(null);
   };
 
-  const handleEnterCourse = (course: Course) => {
+  const getCourseExamRecord = useCallback(
+    (courseId: string): CourseFinalExamRecord => {
+      return (
+        finalExamRecords[courseId] || {
+          courseId,
+          attemptsCount: 0,
+          retakesUsed: 0,
+          bestScore: 0,
+          lastScore: null,
+          passed: false,
+        }
+      );
+    },
+    [finalExamRecords]
+  );
+
+  const startOrShuffleCourseExam = useCallback((course: Course, isRetake: boolean) => {
+    const shuffled = buildShuffledCourseExamQuestions(course);
+    setExamQuestions(shuffled);
+    setExamAnswers({});
+    setExamSubmitted(false);
+    setShowExamPassOverlay(false);
+    if (isRetake) {
+      setExamShuffleGeneration((g) => g + 1);
+    } else {
+      setExamShuffleGeneration(1);
+    }
+  }, []);
+
+  const handleEnterCourse = (course: Course, initialTag: 'syllabus' | 'final-exam' = 'syllabus') => {
     setActiveLevel(course.level);
     setSelectedCourseId(course.id);
-    setActiveCourseTag('syllabus');
+    setActiveCourseTag(initialTag);
     setSelectedLessonFilter('ALL');
     setVocabSearchQuery('');
     const firstLesson = course.lessons
       .slice()
-      .sort((a, b) => (a.lessonNumber || 0) - (b.lessonNumber || 0))[0];
+      .sort((a, b) => (a.lessonNumber ?? 0) - (b.lessonNumber ?? 0))[0];
     setExpandedLessonId(null);
     setLessonSectionTabs({});
     setNewNoteLesson(firstLesson ? firstLesson.vietnameseTitle : 'Ghi chú chung');
+    startOrShuffleCourseExam(course, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const selectedCourse = courses.find((c) => c.id === selectedCourseId) || null;
 
+  // Ensure exam questions are initialized if selectedCourse changes
+  useEffect(() => {
+    if (selectedCourse && examQuestions.length === 0) {
+      startOrShuffleCourseExam(selectedCourse, false);
+    }
+  }, [selectedCourse, examQuestions.length, startOrShuffleCourseExam]);
+
   // ============================================================================
-  // VIEW 2: KHI VÀO HỌC (TÊN KHÓA HỌC & MÔ TẢ Ở ĐẦU, BÊN TRÁI LÀ 3 TAG)
+  // VIEW 2: KHI VÀO HỌC (TÊN KHÓA HỌC & MÔ TẢ Ở ĐẦU, BÊN TRÁI LÀ 4 TAG)
   // ============================================================================
   if (selectedCourse) {
     const sortedLessons = selectedCourse.lessons
       .slice()
-      .sort((a, b) => (a.lessonNumber || 0) - (b.lessonNumber || 0));
+      .sort((a, b) => (a.lessonNumber ?? 0) - (b.lessonNumber ?? 0));
 
     const completedCount = sortedLessons.filter((l) =>
       studentProfile.completedLessonIds.includes(l.id)
     ).length;
 
-    const progressPercent = sortedLessons.length
+    const examRecord = getCourseExamRecord(selectedCourse.id);
+    const isFinalExamPassed = examRecord.passed && examRecord.bestScore >= PASSING_SCORE_10;
+    const isCourseOfficiallyCompleted =
+      sortedLessons.length > 0 &&
+      completedCount === sortedLessons.length &&
+      isFinalExamPassed;
+
+    // Course progress: lessons account for up to 90% of course completion; passing the Final Exam (>= 7.0/10) unlocks 100% Course Completion!
+    const rawLessonPercent = sortedLessons.length
       ? Math.round((completedCount / sortedLessons.length) * 100)
       : 0;
+    const progressPercent = isFinalExamPassed
+      ? rawLessonPercent
+      : Math.min(90, Math.round(rawLessonPercent * 0.9));
+    const remainingRetakes = Math.max(0, MAX_RETAKES - examRecord.retakesUsed);
 
     // Collect all vocabulary in this course (deduplicated by id)
     const courseVocabMap = new Map<
@@ -265,6 +476,100 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
       setCourseNotes((prev) => prev.filter((n) => n.id !== noteId));
     };
 
+    const answeredExamCount = examQuestions.filter(
+      (q) => examAnswers[q.id] !== undefined
+    ).length;
+
+    const currentExamCorrectCount = examQuestions.filter(
+      (q) => examAnswers[q.id] === q.correctAnswer
+    ).length;
+
+    const currentExamScore10 = examQuestions.length
+      ? Math.round((currentExamCorrectCount / examQuestions.length) * 100) / 10
+      : 0;
+
+    const handleSubmitCourseFinalExam = () => {
+      if (examSubmitted || examQuestions.length === 0) return;
+
+      const isRetakeAttempt = examRecord.attemptsCount > 0;
+      if (isRetakeAttempt && examRecord.retakesUsed >= MAX_RETAKES) {
+        return;
+      }
+
+      const correctCount = examQuestions.filter(
+        (q) => examAnswers[q.id] === q.correctAnswer
+      ).length;
+      const score10 =
+        Math.round((correctCount / Math.max(1, examQuestions.length)) * 100) / 10;
+      const passedNow = score10 >= PASSING_SCORE_10;
+
+      const nextAttempts = examRecord.attemptsCount + 1;
+      const nextRetakesUsed = isRetakeAttempt
+        ? Math.min(MAX_RETAKES, examRecord.retakesUsed + 1)
+        : 0;
+      const nextBestScore = Math.max(examRecord.bestScore, score10);
+      const nextPassed = examRecord.passed || passedNow;
+
+      setFinalExamRecords((prev) => ({
+        ...prev,
+        [selectedCourse.id]: {
+          courseId: selectedCourse.id,
+          attemptsCount: nextAttempts,
+          retakesUsed: nextRetakesUsed,
+          bestScore: nextBestScore,
+          lastScore: score10,
+          passed: nextPassed,
+          completedAt: nextPassed
+            ? examRecord.completedAt || new Date().toLocaleDateString('vi-VN')
+            : undefined,
+        },
+      }));
+
+      setExamSubmitted(true);
+
+      if (passedNow) {
+        // Passing the comprehensive exam (>= 7.0/10) completes the course
+        sortedLessons.forEach((l) => {
+          if (!studentProfile.completedLessonIds.includes(l.id)) {
+            completeLesson(l.id);
+          }
+        });
+        setShowExamPassOverlay(true);
+        try {
+          confetti({
+            particleCount: 110,
+            spread: 80,
+            origin: { y: 0.6 },
+          });
+        } catch {
+          // ignore confetti errors
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const handleRetakeCourseFinalExam = () => {
+      if (examRecord.retakesUsed >= MAX_RETAKES) return;
+      startOrShuffleCourseExam(selectedCourse, true);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    };
+
+    const handleResetRetakeQuotaAfterReview = () => {
+      setFinalExamRecords((prev) => ({
+        ...prev,
+        [selectedCourse.id]: {
+          courseId: selectedCourse.id,
+          attemptsCount: 0,
+          retakesUsed: 0,
+          bestScore: examRecord.bestScore,
+          lastScore: examRecord.lastScore,
+          passed: examRecord.passed,
+          completedAt: examRecord.completedAt,
+        },
+      }));
+      startOrShuffleCourseExam(selectedCourse, true);
+    };
+
     return (
       <div className="space-y-6 pb-14">
         {/* Top Action Bar */}
@@ -307,7 +612,7 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
         </div>
 
         {/* ================================================================= */}
-        {/* HEADER ĐẦU TRANG: TÊN KHÓA HỌC VÀ MÔ TẢ GHI LÊN ĐẦU              */}
+        {/* HEADER ĐẦU TRANG: TÊN KHÓA HỌC VÀ TRẠNG THÁI HOÀN THÀNH KHÓA HỌC  */}
         {/* ================================================================= */}
         <div className="bg-white rounded-3xl border border-[#E8DFCE] p-6 sm:p-8 shadow-2xs">
           <div className="flex flex-col gap-5">
@@ -329,6 +634,17 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                   <span className="tabular-nums">{sortedLessons.length} bài học thực hành</span>
                   <span aria-hidden="true">·</span>
                   <span className="tabular-nums">{selectedCourse.targetVocabCount} từ vựng</span>
+                  {isCourseOfficiallyCompleted ? (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold text-[13px]">
+                      <Trophy className="w-4 h-4 text-emerald-700" />
+                      <span>Đã hoàn thành khóa học ({examRecord.bestScore}/10đ)</span>
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-50 text-amber-900 border border-amber-300 font-bold text-[12.5px]">
+                      <Lock className="w-3.5 h-3.5 text-amber-700" />
+                      <span>Điều kiện hoàn thành khóa: Kiểm tra tổng quát ≥ 7.0/10đ</span>
+                    </span>
+                  )}
                 </div>
 
                 <h1 className="font-sans text-[22px] sm:text-[28px] font-bold text-[#18181B] leading-snug">
@@ -341,40 +657,80 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
               </div>
             </div>
 
-            {/* Thanh tiến độ % nằm phía dưới */}
-            <div className="pt-4 border-t border-[#EFE7D6] flex items-center gap-3.5">
-              <div
-                role="progressbar"
-                aria-valuenow={progressPercent}
-                aria-valuemin={0}
-                aria-valuemax={100}
-                aria-label={`Đã học ${progressPercent}%`}
-                className="flex-1 bg-[#E8DFCE] rounded-full h-3 overflow-hidden"
-              >
+            {/* Thanh tiến độ % & Trạng thái Bài Kiểm Tra Tổng Quát */}
+            <div className="pt-4 border-t border-[#EFE7D6] flex flex-col sm:flex-row sm:items-center justify-between gap-3.5">
+              <div className="flex-1 space-y-1.5">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[13.5px] font-bold">
+                  <span className="text-slate-700">
+                    Đã học <strong className="text-[#18181B]">{completedCount}/{sortedLessons.length}</strong> bài ·{' '}
+                    {isFinalExamPassed ? (
+                      <span className="text-emerald-700">
+                        Bài kiểm tra tổng quát: ĐẠT ({examRecord.bestScore}/10đ)
+                      </span>
+                    ) : (
+                      <span className="text-red-700">
+                        Bài kiểm tra tổng quát:{' '}
+                        {examRecord.lastScore !== null
+                          ? `Chưa đạt (${examRecord.lastScore}/10đ · Cần ≥ 7.0đ)`
+                          : 'Chưa hoàn thành (Cần đạt ≥ 7.0đ để hoàn thành khóa học)'}
+                      </span>
+                    )}
+                  </span>
+                  <span className="font-mono font-black text-[15px] text-[#C85A43] tabular-nums">
+                    {progressPercent}%
+                  </span>
+                </div>
                 <div
-                  className="bg-gradient-to-r from-[#C85A43] to-amber-500 h-3 rounded-full transition-all duration-500"
-                  style={{ width: `${progressPercent}%` }}
-                />
+                  role="progressbar"
+                  aria-valuenow={progressPercent}
+                  aria-valuemin={0}
+                  aria-valuemax={100}
+                  aria-label={`Đã học ${progressPercent}%`}
+                  className="w-full bg-[#E8DFCE] rounded-full h-3 overflow-hidden"
+                >
+                  <div
+                    className={`h-3 rounded-full transition-all duration-500 ${
+                      isCourseOfficiallyCompleted
+                        ? 'bg-gradient-to-r from-emerald-600 to-emerald-500'
+                        : 'bg-gradient-to-r from-[#C85A43] to-amber-500'
+                    }`}
+                    style={{ width: `${progressPercent}%` }}
+                  />
+                </div>
               </div>
-              <span className="font-mono font-black text-[15px] text-[#C85A43] tabular-nums shrink-0">
-                {progressPercent}%
-              </span>
+
+              <button
+                type="button"
+                onClick={() => setActiveCourseTag('final-exam')}
+                className={`px-4 py-2.5 min-h-[44px] rounded-2xl font-bold text-[13.5px] inline-flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0 shadow-2xs ${
+                  isFinalExamPassed
+                    ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                    : 'bg-[#18181B] hover:bg-red-700 text-white'
+                }`}
+              >
+                <Award className="w-4 h-4 text-amber-300" />
+                <span>
+                  {isFinalExamPassed
+                    ? `Xem kết quả thi (${examRecord.bestScore}/10đ)`
+                    : 'Thi kiểm tra tổng quát (≥ 7đ)'}
+                </span>
+              </button>
             </div>
           </div>
         </div>
 
         {/* ================================================================= */}
-        {/* BỐ CỤC CHÍNH: BÊN TRÁI LÀ 3 TAG (GIÁO TRÌNH, TỪ VỰNG, GHI CHÚ)   */}
+        {/* BỐ CỤC CHÍNH: BÊN TRÁI LÀ 4 TAG (GIÁO TRÌNH, TỪ VỰNG, GHI CHÚ, THI) */}
         {/* ================================================================= */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* CỘT TRÁI: 3 TAG ĐIỀU HƯỚNG (GIÁO TRÌNH, TỪ VỰNG, GHI CHÚ) */}
+          {/* CỘT TRÁI: 4 TAG ĐIỀU HƯỚNG */}
           <aside className="lg:col-span-3 space-y-4 lg:sticky lg:top-24">
             <div className="bg-white rounded-3xl border border-[#E8DFCE] p-3 lg:p-4 shadow-2xs space-y-2">
               <div className="hidden lg:block px-2 py-1 text-[12px] font-extrabold uppercase tracking-wider text-slate-400">
                 Danh mục khóa học
               </div>
 
-              <div className="grid grid-cols-3 lg:grid-cols-1 gap-2">
+              <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-1 gap-2">
                 {[
                   {
                     id: 'syllabus' as const,
@@ -393,6 +749,14 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     label: 'Ghi chú',
                     subtitle: `${currentCourseNotes.length} ghi chú`,
                     icon: StickyNote,
+                  },
+                  {
+                    id: 'final-exam' as const,
+                    label: 'Kiểm tra tổng quát',
+                    subtitle: isFinalExamPassed
+                      ? `Đã đạt ${examRecord.bestScore}/10đ ✓`
+                      : `Cần ≥ 7.0đ · Còn ${remainingRetakes}/5 lần`,
+                    icon: Award,
                   },
                 ].map((tag) => {
                   const Icon = tag.icon;
@@ -484,6 +848,30 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     </button>
                   );
                 })}
+
+                <div className="pt-2 border-t border-[#EFE7D6]">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setActiveCourseTag('final-exam');
+                      window.scrollTo({ top: 0, behavior: 'smooth' });
+                    }}
+                    className={`w-full text-left px-3 py-2.5 rounded-xl text-[13.5px] font-bold flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                      activeCourseTag === 'final-exam'
+                        ? 'bg-red-600 text-white'
+                        : isFinalExamPassed
+                        ? 'bg-emerald-50 text-emerald-800 border border-emerald-200 hover:bg-emerald-100'
+                        : 'bg-[#FFF5F3] text-red-700 border border-red-200 hover:bg-[#FCECE8]'
+                    }`}
+                  >
+                    <span className="truncate">★ Kiểm tra tổng quát (≥ 7đ)</span>
+                    {isFinalExamPassed ? (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    ) : (
+                      <Award className="w-4 h-4 shrink-0" />
+                    )}
+                  </button>
+                </div>
               </div>
             </div>
           </aside>
@@ -1086,6 +1474,62 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                     </div>
                   );
                 })}
+
+                {/* Card Chốt Khóa Học: Bài Kiểm Tra Tổng Quát Khóa Học */}
+                <div
+                  className={`rounded-3xl border-2 p-6 sm:p-7 transition-all ${
+                    isFinalExamPassed
+                      ? 'bg-[#ECFDF5] border-emerald-400 shadow-xs'
+                      : 'bg-gradient-to-br from-[#FFF8F6] via-white to-[#FEFCE8] border-[#C85A43]'
+                  }`}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-5">
+                    <div className="space-y-2 flex-1">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-3 py-1 rounded-xl bg-red-600 text-white font-extrabold text-[12.5px] uppercase tracking-wider">
+                          Chốt khóa học · Bắt buộc
+                        </span>
+                        <span className="px-3 py-1 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 font-bold text-[12.5px]">
+                          Điều kiện hoàn thành: Đạt ≥ 7.0/10 điểm
+                        </span>
+                        <span className="px-3 py-1 rounded-xl bg-white text-slate-700 border border-[#E8DFCE] font-bold text-[12.5px]">
+                          Còn {remainingRetakes}/{MAX_RETAKES} lần làm lại (Đảo câu hỏi)
+                        </span>
+                      </div>
+
+                      <h3 className="font-sans text-[20px] sm:text-[23px] font-bold text-[#18181B]">
+                        Bài Kiểm Tra Tổng Quát Khóa Học ({selectedCourse.level})
+                      </h3>
+
+                      <p className="text-[15px] text-slate-700 leading-relaxed">
+                        {isFinalExamPassed
+                          ? `Chúc mừng bạn đã vượt qua Bài kiểm tra tổng quát với số điểm cao nhất ${examRecord.bestScore}/10 điểm và chính thức hoàn thành khóa học!`
+                          : 'Bạn cần hoàn thành Bài kiểm tra tổng quát khóa học với điểm số từ 7.0/10 điểm trở lên để được công nhận hoàn thành khóa học. Nếu chưa đạt 7.0đ, khóa học chưa được tính là hoàn thành. Bạn có tối đa 5 lần làm lại và mỗi lần làm lại câu hỏi sẽ tự động đảo ngẫu nhiên.'}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveCourseTag('final-exam');
+                        window.scrollTo({ top: 0, behavior: 'smooth' });
+                      }}
+                      className={`px-6 py-3.5 min-h-[48px] rounded-2xl font-extrabold text-[15px] inline-flex items-center justify-center gap-2 transition-all cursor-pointer shrink-0 shadow-sm ${
+                        isFinalExamPassed
+                          ? 'bg-emerald-600 hover:bg-emerald-700 text-white'
+                          : 'bg-red-600 hover:bg-red-700 text-white'
+                      }`}
+                    >
+                      <Award className="w-5 h-5" />
+                      <span>
+                        {isFinalExamPassed
+                          ? `Xem bài thi (${examRecord.bestScore}/10đ)`
+                          : 'Làm bài kiểm tra tổng quát'}
+                      </span>
+                      <ChevronRight className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
               </div>
             )}
 
@@ -1434,6 +1878,405 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                 )}
               </div>
             )}
+
+            {/* ============================================================= */}
+            {/* TAG 4: BÀI KIỂM TRA TỔNG QUÁT KHÓA HỌC                        */}
+            {/* ============================================================= */}
+            {activeCourseTag === 'final-exam' && (
+              <div className="space-y-5 relative">
+                {/* Hiệu ứng đóng dấu ĐÃ HOÀN THÀNH KHÓA HỌC khi vừa đạt >= 7.0đ */}
+                {showExamPassOverlay && (
+                  <div
+                    role="dialog"
+                    aria-label="Hiệu ứng đóng dấu hoàn thành khóa học"
+                    onClick={() => setShowExamPassOverlay(false)}
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/45 backdrop-blur-[2px] p-4 animate-fade-in cursor-pointer"
+                  >
+                    <div
+                      onClick={(e) => e.stopPropagation()}
+                      className="relative bg-[#FDFBF7] border-2 border-[#D62828]/40 rounded-3xl p-6 sm:p-8 shadow-2xl max-w-md w-full text-center space-y-4 cursor-default"
+                    >
+                      <div className="text-[12px] font-extrabold uppercase tracking-widest text-[#C85A43]">
+                        Chứng Nhận Vượt Qua Kiểm Tra Tổng Quát
+                      </div>
+                      <h3 className="font-sans text-[21px] sm:text-[23px] font-bold text-[#18181B] leading-snug">
+                        {selectedCourse.vietnameseTitle}
+                      </h3>
+                      <div className="py-2 flex justify-center">
+                        <CompletionSealStamp
+                          label="HOÀN THÀNH KHÓA HỌC"
+                          subLabel={`ĐẠT ${currentExamScore10}/10 ĐIỂM · ${selectedCourse.level}`}
+                          surface="light"
+                          autoStamp={true}
+                        />
+                      </div>
+                      <p className="text-[14.5px] text-slate-600">
+                        Chúc mừng bạn đã đạt <strong>{currentExamScore10}/10 điểm</strong> (≥ 7.0đ) trong Bài kiểm tra tổng quát và chính thức hoàn thành khóa học!
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setShowExamPassOverlay(false)}
+                        className="w-full py-3 rounded-2xl bg-red-600 hover:bg-red-700 text-white font-bold text-[15px] transition-colors cursor-pointer"
+                      >
+                        Xem chi tiết bài làm
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* Header Quy chế Bài Kiểm Tra Tổng Quát Khóa Học */}
+                <div className="bg-white rounded-3xl border border-[#E8DFCE] p-6 sm:p-7 shadow-2xs space-y-5">
+                  <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="px-3 py-1 rounded-xl bg-red-600 text-white font-extrabold text-[12.5px] uppercase tracking-wider">
+                          Bài Kiểm Tra Tổng Quát · {selectedCourse.level}
+                        </span>
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-[#FAF7F0] text-[#18181B] border border-[#E8DFCE] font-bold text-[12.5px]">
+                          <Shuffle className="w-3.5 h-3.5 text-red-600" />
+                          <span>Đề đảo ngẫu nhiên #{examShuffleGeneration}</span>
+                        </span>
+                        {isFinalExamPassed ? (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-emerald-100 text-emerald-900 border border-emerald-300 font-extrabold text-[12.5px]">
+                            <CheckCircle2 className="w-4 h-4 text-emerald-700" />
+                            <span>Đã hoàn thành khóa học (Điểm cao nhất: {examRecord.bestScore}/10đ)</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-100 text-amber-900 border border-amber-300 font-extrabold text-[12.5px]">
+                            <Lock className="w-3.5 h-3.5 text-amber-800" />
+                            <span>Chưa hoàn thành khóa học (Cần đạt ≥ 7.0/10đ)</span>
+                          </span>
+                        )}
+                      </div>
+
+                      <h2 className="font-sans text-[21px] sm:text-[25px] font-bold text-[#18181B]">
+                        Bài Kiểm Tra Tổng Quát Khóa Học ({examQuestions.length} câu hỏi · Thang điểm 10)
+                      </h2>
+
+                      <p className="text-[15px] text-slate-600 leading-relaxed">
+                        Đề kiểm tra tổng hợp kiến thức từ <strong>Bài 0 (Nhập môn Ngữ âm &amp; Quy tắc biến điệu)</strong> đến toàn bộ các bài trong giáo trình. Bạn phải đạt tối thiểu <strong>7.0/10 điểm</strong> để được công nhận <strong>Hoàn thành khóa học</strong>.
+                      </p>
+                    </div>
+
+                    {isFinalExamPassed && (
+                      <div className="shrink-0 flex justify-center">
+                        <CompletionSealStamp
+                          label="HOÀN THÀNH KHÓA HỌC"
+                          subLabel={`ĐẠT ${examRecord.bestScore}/10 ĐIỂM`}
+                          surface="light"
+                          autoStamp={false}
+                          compact={true}
+                        />
+                      </div>
+                    )}
+                  </div>
+
+                  {/* 4 Ô Thông số Quy chế */}
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2">
+                    <div className="rounded-2xl bg-[#FAF7F0] border border-[#E8DFCE] p-3.5">
+                      <span className="text-[12px] font-bold text-slate-500 block">
+                        Điểm chuẩn hoàn thành
+                      </span>
+                      <span className="font-mono font-black text-[19px] text-red-700">
+                        ≥ 7.0 / 10đ
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#FAF7F0] border border-[#E8DFCE] p-3.5">
+                      <span className="text-[12px] font-bold text-slate-500 block">
+                        Số lần làm lại còn lại
+                      </span>
+                      <span className="font-mono font-black text-[19px] text-[#18181B] tabular-nums">
+                        {remainingRetakes} / {MAX_RETAKES} lần
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#FAF7F0] border border-[#E8DFCE] p-3.5">
+                      <span className="text-[12px] font-bold text-slate-500 block">
+                        Điểm cao nhất của bạn
+                      </span>
+                      <span
+                        className={`font-mono font-black text-[19px] tabular-nums ${
+                          examRecord.bestScore >= PASSING_SCORE_10
+                            ? 'text-emerald-700'
+                            : 'text-slate-700'
+                        }`}
+                      >
+                        {examRecord.attemptsCount > 0 ? `${examRecord.bestScore} / 10đ` : 'Chưa thi'}
+                      </span>
+                    </div>
+
+                    <div className="rounded-2xl bg-[#FAF7F0] border border-[#E8DFCE] p-3.5">
+                      <span className="text-[12px] font-bold text-slate-500 block">
+                        Trạng thái khóa học
+                      </span>
+                      <span
+                        className={`font-sans font-extrabold text-[15px] block pt-0.5 ${
+                          isFinalExamPassed ? 'text-emerald-700' : 'text-amber-800'
+                        }`}
+                      >
+                        {isFinalExamPassed ? '✓ Đã hoàn thành' : 'Chưa hoàn thành'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Bảng kết quả sau khi bấm Nộp bài */}
+                {examSubmitted && (
+                  <div
+                    className={`rounded-3xl border-2 p-6 sm:p-7 space-y-4 ${
+                      currentExamScore10 >= PASSING_SCORE_10
+                        ? 'bg-[#ECFDF5] border-emerald-400'
+                        : 'bg-[#FFF5F3] border-red-300'
+                    }`}
+                  >
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1.5">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`px-3 py-1 rounded-xl font-extrabold text-[13px] ${
+                              currentExamScore10 >= PASSING_SCORE_10
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-red-600 text-white'
+                            }`}
+                          >
+                            {currentExamScore10 >= PASSING_SCORE_10
+                              ? 'ĐẠT YÊU CẦU · ĐÃ HOÀN THÀNH KHÓA HỌC'
+                              : 'CHƯA ĐẠT 7.0 ĐIỂM · CHƯA HOÀN THÀNH KHÓA HỌC'}
+                          </span>
+                          <span className="text-[13.5px] font-bold text-slate-700">
+                            Đúng {currentExamCorrectCount}/{examQuestions.length} câu · Đã dùng{' '}
+                            {examRecord.retakesUsed}/{MAX_RETAKES} lần làm lại
+                          </span>
+                        </div>
+
+                        <h3 className="font-sans text-[22px] sm:text-[26px] font-black text-[#18181B]">
+                          Điểm bài kiểm tra: {currentExamScore10} / 10 điểm
+                        </h3>
+
+                        <p className="text-[15px] text-slate-700 leading-relaxed">
+                          {currentExamScore10 >= PASSING_SCORE_10
+                            ? 'Tuyệt vời! Bạn đã đạt từ 7.0/10 điểm trở lên. Khóa học đã được đánh dấu hoàn thành 100%.'
+                            : remainingRetakes > 0
+                            ? `Bạn cần đạt ít nhất 7.0/10 điểm để hoàn thành khóa học. Bạn còn ${remainingRetakes}/${MAX_RETAKES} lần làm lại — khi bấm "Làm lại bài kiểm tra", toàn bộ câu hỏi và đáp án sẽ bị đảo ngẫu nhiên.`
+                            : 'Bạn đã sử dụng hết 5/5 lần làm lại nhưng chưa đạt 7.0/10 điểm. Hãy ôn lại giáo trình rồi bấm cấp lại lượt thi bên dưới.'}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-3 shrink-0">
+                        {remainingRetakes > 0 ? (
+                          <button
+                            type="button"
+                            onClick={handleRetakeCourseFinalExam}
+                            className="px-5 py-3 min-h-[48px] rounded-2xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-[14.5px] inline-flex items-center gap-2 transition-colors cursor-pointer shadow-sm"
+                          >
+                            <Shuffle className="w-4 h-4" />
+                            <span>
+                              Làm lại &amp; Đảo câu hỏi (Còn {remainingRetakes}/{MAX_RETAKES} lần)
+                            </span>
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleResetRetakeQuotaAfterReview}
+                            className="px-5 py-3 min-h-[48px] rounded-2xl bg-[#18181B] hover:bg-red-700 text-white font-extrabold text-[14.5px] inline-flex items-center gap-2 transition-colors cursor-pointer shadow-sm"
+                          >
+                            <RotateCcw className="w-4 h-4" />
+                            <span>Ôn tập xong · Cấp lại 5 lần làm lại</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* Nếu đã hết 5 lần làm lại và chưa nộp trong phiên hiện tại */}
+                {!examSubmitted &&
+                  examRecord.attemptsCount > 0 &&
+                  examRecord.retakesUsed >= MAX_RETAKES && (
+                    <div className="rounded-3xl border-2 border-amber-300 bg-amber-50 p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2 text-amber-900 font-extrabold text-[16px]">
+                          <AlertTriangle className="w-5 h-5 text-amber-700 shrink-0" />
+                          <span>Đã sử dụng hết 5/5 lần làm lại</span>
+                        </div>
+                        <p className="text-[14.5px] text-amber-900/90">
+                          Điểm cao nhất hiện tại: <strong>{examRecord.bestScore}/10đ</strong>. Hãy xem lại các bài học trong Giáo trình hoặc bấm cấp lại lượt làm bài để thi lại với bộ câu hỏi đảo mới.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleResetRetakeQuotaAfterReview}
+                        className="px-5 py-2.5 min-h-[44px] rounded-2xl bg-amber-800 hover:bg-amber-900 text-white font-bold text-[14px] inline-flex items-center gap-2 cursor-pointer shrink-0"
+                      >
+                        <RotateCcw className="w-4 h-4" />
+                        <span>Cấp lại 5 lần làm lại (Đảo đề mới)</span>
+                      </button>
+                    </div>
+                  )}
+
+                {/* Thanh trạng thái chọn đáp án + Nút đảo đề / làm lại */}
+                <div className="bg-white rounded-2xl border border-[#E8DFCE] px-5 py-3.5 flex flex-wrap items-center justify-between gap-3">
+                  <div className="text-[14.5px] font-bold text-[#18181B] tabular-nums">
+                    Đã trả lời{' '}
+                    <span className="text-red-600">
+                      {answeredExamCount}/{examQuestions.length}
+                    </span>{' '}
+                    câu hỏi (Mỗi câu đúng = 1.0 điểm)
+                  </div>
+
+                  {!examSubmitted && remainingRetakes > 0 && (
+                    <button
+                      type="button"
+                      onClick={handleRetakeCourseFinalExam}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#FAF7F0] hover:bg-[#FCECE8] text-[#18181B] hover:text-red-700 border border-[#E8DFCE] text-[13px] font-bold transition-colors cursor-pointer"
+                    >
+                      <Shuffle className="w-3.5 h-3.5 text-red-600" />
+                      <span>Đảo bộ câu hỏi khác</span>
+                    </button>
+                  )}
+                </div>
+
+                {/* Danh sách 10 câu hỏi trắc nghiệm tổng hợp đã đảo */}
+                <div className="space-y-4">
+                  {examQuestions.map((q, qIdx) => {
+                    const selected = examAnswers[q.id];
+                    const isCorrect = selected === q.correctAnswer;
+
+                    return (
+                      <div
+                        key={q.id}
+                        className="bg-white rounded-3xl border border-[#E8DFCE] p-5 sm:p-6 space-y-3.5 shadow-2xs"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="px-3 py-1 rounded-xl bg-[#18181B] text-amber-300 font-mono font-bold text-[12.5px]">
+                            Câu {qIdx + 1}/{examQuestions.length} · 1.0 điểm
+                          </span>
+                          <span className="px-3 py-1 rounded-xl bg-[#FAF7F0] text-slate-600 border border-[#E8DFCE] font-bold text-[12px] truncate max-w-full">
+                            Nguồn: Bài {q.lessonNumber}
+                          </span>
+                        </div>
+
+                        <p className="font-sans font-bold text-[17px] text-[#18181B] leading-snug break-words">
+                          {q.question}
+                        </p>
+
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                          {q.options.map((opt, optIdx) => {
+                            const isThisSelected = selected === optIdx;
+                            const isThisCorrect = optIdx === q.correctAnswer;
+
+                            let btnClass =
+                              'border-[#E8DFCE] bg-[#FAF7F0] text-[#18181B] hover:border-[#C85A43]';
+
+                            if (!examSubmitted) {
+                              if (isThisSelected) {
+                                btnClass =
+                                  'border-red-600 bg-[#FFF5F3] text-red-900 font-bold ring-2 ring-red-600/15';
+                              }
+                            } else {
+                              if (isThisCorrect) {
+                                btnClass =
+                                  'border-emerald-500 bg-emerald-50 text-emerald-900 font-bold';
+                              } else if (isThisSelected) {
+                                btnClass =
+                                  'border-red-500 bg-red-50 text-red-900 font-bold';
+                              }
+                            }
+
+                            return (
+                              <button
+                                key={optIdx}
+                                type="button"
+                                disabled={examSubmitted}
+                                onClick={() =>
+                                  setExamAnswers((prev) => ({
+                                    ...prev,
+                                    [q.id]: optIdx,
+                                  }))
+                                }
+                                className={`p-3.5 min-h-[48px] rounded-2xl border text-left text-[15px] flex items-center justify-between gap-2 transition-all cursor-pointer disabled:cursor-default ${btnClass}`}
+                              >
+                                <span className="break-words">{opt}</span>
+                                {examSubmitted && isThisCorrect && (
+                                  <Check className="w-4 h-4 text-emerald-600 shrink-0" />
+                                )}
+                                {examSubmitted && isThisSelected && !isThisCorrect && (
+                                  <X className="w-4 h-4 text-red-600 shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+
+                        {examSubmitted && (
+                          <div
+                            className={`p-3.5 rounded-2xl text-[14px] border ${
+                              isCorrect
+                                ? 'bg-emerald-50 text-emerald-900 border-emerald-200'
+                                : 'bg-amber-50 text-amber-950 border-amber-200'
+                            }`}
+                          >
+                            <strong>
+                              {isCorrect
+                                ? '✓ Chính xác (+1.0đ): '
+                                : selected === undefined
+                                ? '✗ Chưa chọn đáp án (0đ): '
+                                : '✗ Sai (0đ) — Giải thích: '}
+                            </strong>
+                            {q.explanation}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Nút Nộp Bài Kiểm Tra hoặc Làm Lại ở cuối trang */}
+                <div className="bg-white rounded-3xl border border-[#E8DFCE] p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-2xs">
+                  <div className="space-y-1">
+                    <div className="font-bold text-[15.5px] text-[#18181B]">
+                      {examSubmitted
+                        ? `Kết quả: ${currentExamScore10}/10 điểm (${
+                            currentExamScore10 >= PASSING_SCORE_10
+                              ? 'ĐẠT — Đã hoàn thành khóa học'
+                              : 'CHƯA ĐẠT — Cần ≥ 7.0/10 điểm'
+                          })`
+                        : `Đã chọn ${answeredExamCount}/${examQuestions.length} câu hỏi`}
+                    </div>
+                    <p className="text-[13.5px] text-slate-600">
+                      {examSubmitted
+                        ? `Bạn còn ${remainingRetakes}/${MAX_RETAKES} lần làm lại. Mỗi lần làm lại câu hỏi sẽ bị đảo ngẫu nhiên.`
+                        : 'Hãy kiểm tra kỹ các đáp án trước khi nộp bài. Đạt từ 7.0/10 điểm trở lên sẽ hoàn thành khóa học.'}
+                    </p>
+                  </div>
+
+                  {!examSubmitted ? (
+                    <button
+                      type="button"
+                      disabled={
+                        answeredExamCount === 0 ||
+                        (examRecord.attemptsCount > 0 && examRecord.retakesUsed >= MAX_RETAKES)
+                      }
+                      onClick={handleSubmitCourseFinalExam}
+                      className="px-7 py-3.5 min-h-[48px] rounded-2xl bg-red-600 hover:bg-red-700 disabled:bg-slate-300 disabled:text-slate-500 text-white font-extrabold text-[15.5px] inline-flex items-center justify-center gap-2 transition-all cursor-pointer disabled:cursor-not-allowed shadow-sm shrink-0"
+                    >
+                      <Award className="w-5 h-5" />
+                      <span>Nộp bài kiểm tra tổng quát ({answeredExamCount}/{examQuestions.length})</span>
+                    </button>
+                  ) : remainingRetakes > 0 ? (
+                    <button
+                      type="button"
+                      onClick={handleRetakeCourseFinalExam}
+                      className="px-6 py-3.5 min-h-[48px] rounded-2xl bg-red-600 hover:bg-red-700 text-white font-extrabold text-[15px] inline-flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm shrink-0"
+                    >
+                      <Shuffle className="w-4 h-4" />
+                      <span>Làm lại &amp; Đảo câu hỏi (Còn {remainingRetakes}/{MAX_RETAKES} lần)</span>
+                    </button>
+                  ) : null}
+                </div>
+              </div>
+            )}
           </div>
         </div>
       </div>
@@ -1626,9 +2469,20 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
               studentProfile.completedLessonIds.includes(l.id)
             ).length;
 
-            const progressPercent = course.lessons.length
+            const courseExamRecord = getCourseExamRecord(course.id);
+            const isCourseExamPassed =
+              courseExamRecord.passed && courseExamRecord.bestScore >= PASSING_SCORE_10;
+            const isCourseCompleted =
+              course.lessons.length > 0 &&
+              completedCount === course.lessons.length &&
+              isCourseExamPassed;
+
+            const rawPercent = course.lessons.length
               ? Math.round((completedCount / course.lessons.length) * 100)
               : 0;
+            const progressPercent = isCourseExamPassed
+              ? rawPercent
+              : Math.min(90, Math.round(rawPercent * 0.9));
 
             return (
               <div
@@ -1659,6 +2513,17 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                         </span>
                         <span aria-hidden="true">·</span>
                         <span className="tabular-nums">{course.targetVocabCount} từ vựng</span>
+                        {isCourseCompleted ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-emerald-100 text-emerald-800 border border-emerald-300 text-[12px] font-extrabold">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>Đã hoàn thành khóa học ({courseExamRecord.bestScore}/10đ)</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[12px] font-bold">
+                            <Award className="w-3.5 h-3.5" />
+                            <span>Thi tổng quát ≥ 7.0đ để hoàn thành</span>
+                          </span>
+                        )}
                       </div>
 
                       <h2 className="font-sans text-[20px] sm:text-[23px] font-bold not-italic text-[#18181B] group-hover:text-[#C85A43] transition-colors leading-snug">
@@ -1681,26 +2546,61 @@ export const CoursesView: React.FC<CoursesViewProps> = ({
                           <span>Vào học</span>
                           <ChevronRight className="w-4 h-4 group-hover:translate-x-0.5 transition-transform" />
                         </button>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleEnterCourse(course, 'final-exam');
+                          }}
+                          className="px-4 py-2.5 min-h-[44px] rounded-2xl bg-[#FAF7F0] hover:bg-[#FCECE8] text-[#18181B] hover:text-red-700 border border-[#E8DFCE] font-bold text-[13.5px] inline-flex items-center gap-1.5 transition-all cursor-pointer"
+                        >
+                          <Award className="w-4 h-4 text-red-600" />
+                          <span>
+                            {isCourseExamPassed
+                              ? `Kiểm tra tổng quát (${courseExamRecord.bestScore}/10đ)`
+                              : 'Kiểm tra tổng quát (≥ 7đ)'}
+                          </span>
+                        </button>
                       </div>
                     </div>
                   </div>
 
                   {/* Right: Compact Progress Box */}
-                  <div className="bg-[#FAF7F0] rounded-2xl p-4 lg:w-[228px] border border-[#E8DFCE] space-y-2.5 shrink-0">
+                  <div className="bg-[#FAF7F0] rounded-2xl p-4 lg:w-[245px] border border-[#E8DFCE] space-y-2.5 shrink-0">
                     <div className="flex items-center justify-between gap-2 text-[14.5px] font-bold text-[#18181B]">
-                      <span>Tiến độ</span>
-                      <span className="font-mono font-black text-[#C85A43] tabular-nums">
+                      <span>Tiến độ khóa học</span>
+                      <span
+                        className={`font-mono font-black tabular-nums ${
+                          isCourseCompleted ? 'text-emerald-700' : 'text-[#C85A43]'
+                        }`}
+                      >
                         {progressPercent}%
                       </span>
                     </div>
                     <div className="w-full bg-[#E8DFCE] rounded-full h-2.5 overflow-hidden">
                       <div
-                        className="bg-gradient-to-r from-[#C85A43] to-amber-500 h-2.5 rounded-full transition-all duration-500"
+                        className={`h-2.5 rounded-full transition-all duration-500 ${
+                          isCourseCompleted
+                            ? 'bg-gradient-to-r from-emerald-600 to-emerald-500'
+                            : 'bg-gradient-to-r from-[#C85A43] to-amber-500'
+                        }`}
                         style={{ width: `${progressPercent}%` }}
                       />
                     </div>
-                    <div className="text-[13px] font-semibold text-slate-600 tabular-nums">
-                      Đã học {completedCount}/{course.lessons.length} bài
+                    <div className="text-[12.5px] font-semibold text-slate-600 tabular-nums space-y-0.5">
+                      <div>Đã học {completedCount}/{course.lessons.length} bài</div>
+                      <div
+                        className={
+                          isCourseExamPassed
+                            ? 'text-emerald-700 font-bold'
+                            : 'text-amber-800 font-bold'
+                        }
+                      >
+                        {isCourseExamPassed
+                          ? `✓ Thi tổng quát: ${courseExamRecord.bestScore}/10đ`
+                          : '• Chưa đạt thi tổng quát (≥ 7đ)'}
+                      </div>
                     </div>
                   </div>
                 </div>

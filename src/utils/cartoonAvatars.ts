@@ -375,3 +375,22 @@ export function compressImageToDataUrl(
     reader.readAsDataURL(file);
   });
 }
+
+/**
+ * Detects legacy Base64 data URLs that were previously truncated at Firestore's 180,000-char clamp
+ * (causing unreadable / broken images in browsers).
+ */
+export function isCorruptedLegacyDataImage(url?: string): boolean {
+  return Boolean(url && url.startsWith('data:image/') && url.length >= 179000);
+}
+
+/**
+ * Returns a valid image URL or automatically falls back if empty or a corrupted legacy Base64 string.
+ */
+export function resolveSafeSiteImage(url: string | undefined, fallback: string): string {
+  if (!url || !url.trim() || isCorruptedLegacyDataImage(url)) {
+    return fallback;
+  }
+  return url;
+}
+

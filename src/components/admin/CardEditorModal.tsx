@@ -55,6 +55,7 @@ export const CardEditorModal: React.FC<CardEditorModalProps> = ({
   const [isCompressingImg, setIsCompressingImg] = useState(false);
   const [imgStatusMsg, setImgStatusMsg] = useState('');
   const [imgErrorMsg, setImgErrorMsg] = useState('');
+  const [aiSceneHint, setAiSceneHint] = useState('');
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -81,6 +82,7 @@ export const CardEditorModal: React.FC<CardEditorModalProps> = ({
       setStrokeCount(6);
       setImageUrl('');
     }
+    setAiSceneHint('');
     setImgStatusMsg('');
     setImgErrorMsg('');
   }, [initialCard, isOpen]);
@@ -127,26 +129,32 @@ export const CardEditorModal: React.FC<CardEditorModalProps> = ({
         body: JSON.stringify({
           word: word.trim(),
           pinyin: pinyin.trim(),
+          sinoVietnamese: sinoVietnamese.trim(),
           meaning: meaning.trim(),
           exampleSentence: exampleSentence.trim(),
+          exampleMeaning: exampleMeaning.trim(),
+          category: deckCategory || '',
+          customHint: aiSceneHint.trim(),
         }),
       });
-      const data = await safeParseJson<{ svg?: string; error?: string }>(
-        res,
-        'Không thể tạo ảnh minh họa AI lúc này.'
-      );
+      const data = await safeParseJson<{
+        svg?: string;
+        sceneConcept?: string;
+        error?: string;
+      }>(res, 'Không thể tạo ảnh minh họa AI lúc này.');
       if (!res.ok || !data.svg) {
         throw new Error(data.error || 'Không thể tạo ảnh minh họa AI lúc này.');
       }
       const compressed = await compressSvgToWebp(data.svg, {
-        maxWidth: 400,
-        maxHeight: 300,
-        quality: 0.78,
-        targetMaxKB: 32,
+        maxWidth: 520,
+        maxHeight: 390,
+        quality: 0.82,
+        targetMaxKB: 36,
       });
       setImageUrl(compressed.dataUrl);
+      const conceptNote = data.sceneConcept ? ` · ${data.sceneConcept}` : '';
       setImgStatusMsg(
-        `AI đã vẽ & nén nhẹ: ${compressed.compressedKB} KB (${compressed.format.toUpperCase()})`
+        `AI đã vẽ Chibi sát nghĩa (${compressed.compressedKB} KB ${compressed.format.toUpperCase()})${conceptNote}`
       );
     } catch (err: any) {
       setImgErrorMsg(err?.message || 'Lỗi kết nối AI tạo ảnh. Vui lòng thử lại.');
@@ -376,7 +384,7 @@ export const CardEditorModal: React.FC<CardEditorModalProps> = ({
                     ) : (
                       <Sparkles className="w-3.5 h-3.5" />
                     )}
-                    <span>{isGeneratingImg ? 'AI đang vẽ & nén...' : 'Tạo ảnh bằng AI'}</span>
+                    <span>{isGeneratingImg ? 'AI đang vẽ Chibi & nén...' : 'Tạo ảnh Chibi AI'}</span>
                   </button>
 
                   <label className="px-3.5 py-2 min-h-[38px] rounded-xl bg-white hover:bg-[#FFF5F3] border border-[#EAE5DC] hover:border-[#C85A43] text-[#1C1E21] text-[12.5px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer">
@@ -392,6 +400,14 @@ export const CardEditorModal: React.FC<CardEditorModalProps> = ({
                     />
                   </label>
                 </div>
+
+                <input
+                  type="text"
+                  placeholder="Gợi ý cảnh Chibi cho AI vẽ (tùy chọn, VD: bé chibi cầm cốc trà nóng)..."
+                  value={aiSceneHint}
+                  onChange={(e) => setAiSceneHint(e.target.value)}
+                  className="w-full px-3 py-2 text-[12px] rounded-xl border border-[#EAE5DC] bg-white focus:outline-none focus:border-[#C85A43]"
+                />
 
                 <input
                   type="text"

@@ -214,8 +214,11 @@ export const AIFlashcardGeneratorModal: React.FC<AIFlashcardGeneratorModalProps>
         body: JSON.stringify({
           word: card.word,
           pinyin: card.pinyin,
+          sinoVietnamese: card.sinoVietnamese,
           meaning: card.meaning,
           exampleSentence: card.exampleSentence,
+          exampleMeaning: card.exampleMeaning,
+          category: card.category || topic,
         }),
       });
       const data = await safeParseJson<{ svg?: string; error?: string }>(
@@ -226,10 +229,10 @@ export const AIFlashcardGeneratorModal: React.FC<AIFlashcardGeneratorModalProps>
         throw new Error(data.error || 'Không thể tạo ảnh AI cho thẻ này.');
       }
       const compressed = await compressSvgToWebp(data.svg, {
-        maxWidth: 400,
-        maxHeight: 300,
-        quality: 0.78,
-        targetMaxKB: 30,
+        maxWidth: 520,
+        maxHeight: 390,
+        quality: 0.82,
+        targetMaxKB: 34,
       });
       handleCardChange(index, 'imageUrl', compressed.dataUrl);
       return true;

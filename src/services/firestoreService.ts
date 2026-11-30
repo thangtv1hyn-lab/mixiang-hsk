@@ -19,6 +19,8 @@ import {
 import {
   AppUser,
   AuthUser,
+  ConsultationLead,
+  ConsultationStatus,
   Course,
   DialogueLine,
   Exam,
@@ -714,7 +716,10 @@ export async function fetchAllCoursesFromFirestore(): Promise<Course[]> {
               id: String(ld.id || lDoc.id),
               courseId: String(ld.courseId || courseDoc.id),
               level: normalizeHSKLevel(ld.level),
-              lessonNumber: Number(ld.lessonNumber || 1),
+              lessonNumber:
+                typeof ld.lessonNumber === 'number' && !Number.isNaN(ld.lessonNumber)
+                  ? ld.lessonNumber
+                  : Number(ld.lessonNumber ?? 1),
               title: String(ld.title || ''),
               vietnameseTitle: String(ld.vietnameseTitle || ''),
               durationMinutes: Number(ld.durationMinutes || 30),
@@ -1449,6 +1454,32 @@ export async function seedInitialDataToFirestoreIfEmpty(
       });
       await commitChunkedBatches(courseOps);
       seededCollections.push('courses');
+    } else {
+      // Auto-upgrade c-hsk1 if Firestore only has the legacy 2-lesson stub
+      const boyaHsk1 = payload.courses.find((c) => c.id === 'c-hsk1');
+      if (boyaHsk1 && (boyaHsk1.lessons || []).length >= 15) {
+        const hsk1LessonsSnap = await getDocs(collection(db, 'courses', 'c-hsk1', 'lessons'));
+        if (hsk1LessonsSnap.size < boyaHsk1.lessons.length) {
+          currentStep = 'seed/upgrade-boya-hsk1';
+          const upgradeOps: BatchWriteOp[] = [
+            {
+              type: 'set',
+              ref: doc(db, 'courses', 'c-hsk1'),
+              data: toCourseDoc({ ...boyaHsk1, id: 'c-hsk1' }, 0),
+            },
+          ];
+          boyaHsk1.lessons.forEach((lesson) => {
+            const safeLessonId = sanitizeDocId(lesson.id, 'l');
+            upgradeOps.push({
+              type: 'set',
+              ref: doc(db, 'courses', 'c-hsk1', 'lessons', safeLessonId),
+              data: toLessonDoc('c-hsk1', { ...lesson, id: safeLessonId }),
+            });
+          });
+          await commitChunkedBatches(upgradeOps);
+          seededCollections.push('courses/c-hsk1-boya15');
+        }
+      }
     }
 
     if (decksSnap.empty && payload.vocabDecks.length > 0) {
@@ -1472,6 +1503,18 @@ export async function seedInitialDataToFirestoreIfEmpty(
       });
       await commitChunkedBatches(deckOps);
       seededCollections.push('vocabDecks');
+    } else {
+      // Auto-upgrade deck-boya-elem-1 if Firestore still has the legacy 4-card stub
+      const boyaDeck = payload.vocabDecks.find((d) => d.id === 'deck-boya-elem-1');
+      if (boyaDeck && (boyaDeck.cards || []).length >= 50) {
+        const existingBoyaDeckDoc = decksSnap.docs.find((d) => d.id === 'deck-boya-elem-1');
+        const currentCardCount = Number(existingBoyaDeckDoc?.data()?.cardCount || 0);
+        if (!existingBoyaDeckDoc || currentCardCount < 20) {
+          currentStep = 'seed/upgrade-deck-boya-elem-1';
+          await saveVocabDeckToFirestore(boyaDeck);
+          seededCollections.push('vocabDecks/deck-boya-elem-1');
+        }
+      }
     }
 
     if (examsSnap.empty && payload.exams.length > 0) {
@@ -1513,3 +1556,114 @@ export async function seedInitialDataToFirestoreIfEmpty(
     handleFirestoreError(error, OperationType.WRITE, currentStep);
   }
 }
+
+// =============================================================================
+// 8. CONSULTATION LEADS CRUD (PUBLIC REGISTRATION CREATE — ADMIN READ/MANAGE)
+// =============================================================================
+
+const VALID_CONSULTATION_STATUSES: ConsultationStatus[] = [
+  'new',
+  'contacted',
+  'enrolled',
+  'cancelled',
+];
+
+function normalizeConsultationStatus(status: unknown): ConsultationStatus {
+  return VALID_CONSULTATION_STATUSES.includes(status as ConsultationStatus)
+    ? (status as ConsultationStatus)
+    : 'new';
+}
+
+export function toConsultationLeadDoc(lead: ConsultationLead) {
+  const safeId = sanitizeDocId(lead.id, 'lead');
+  const fullName = clampString(lead.fullName?.trim(), 120, 'Học viên quan tâm') || 'Học viên quan tâm';
+  const phone = clampString(lead.phone?.trim(), 32, '000000');
+  const targetLevel =
+    clampString(lead.targetLevel?.trim(), 120, 'HSK 1 - Người mới bắt đầu') ||
+    'HSK 1 - Người mới bắt đầu';
+  const schedule =
+    clampString(lead.schedule?.trim(), 120, 'Ca tối (19:30 - 21:00)') ||
+    'Ca tối (19:30 - 21:00)';
+  const createdAt = clampString(lead.createdAt, 64, new Date().toISOString()) || new Date().toISOString();
+
+  return stripUndefined({
+    id: safeId,
+    fullName,
+    phone,
+    targetLevel,
+    schedule,
+    note: clampOptionalString(lead.note?.trim(), 500),
+    status: normalizeConsultationStatus(lead.status),
+    adminNote: clampOptionalString(lead.adminNote?.trim(), 1000),
+    createdAt,
+    updatedAt: clampOptionalString(lead.updatedAt || new Date().toISOString(), 64),
+  });
+}
+
+export function fromConsultationLeadDoc(data: Record<string, unknown>, docId: string): ConsultationLead {
+  return {
+    id: String(data.id || docId),
+    fullName: String(data.fullName || 'Học viên'),
+    phone: String(data.phone || ''),
+    targetLevel: String(data.targetLevel || 'HSK 1 - Người mới bắt đầu'),
+    schedule: String(data.schedule || 'Ca tối (19:30 - 21:00)'),
+    note: typeof data.note === 'string' && data.note.trim() ? data.note : undefined,
+    status: normalizeConsultationStatus(data.status),
+    adminNote: typeof data.adminNote === 'string' ? data.adminNote : undefined,
+    createdAt: String(data.createdAt || new Date().toISOString()),
+    updatedAt: typeof data.updatedAt === 'string' ? data.updatedAt : undefined,
+  };
+}
+
+export async function createConsultationLeadInFirestore(lead: ConsultationLead): Promise<void> {
+  const safeId = sanitizeDocId(lead.id, 'lead');
+  try {
+    const docData = toConsultationLeadDoc({
+      ...lead,
+      id: safeId,
+      status: 'new',
+      adminNote: undefined,
+    });
+    await setDoc(doc(db, 'consultationLeads', safeId), docData);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.CREATE, `consultationLeads/${safeId}`);
+  }
+}
+
+export async function fetchConsultationLeadsFromFirestore(): Promise<ConsultationLead[]> {
+  try {
+    const isAdminUser = await isCurrentFirebaseUserAdmin();
+    if (!isAdminUser) return [];
+    const snap = await getDocs(collection(db, 'consultationLeads'));
+    if (snap.empty) return [];
+    return snap.docs
+      .map((d) => fromConsultationLeadDoc(d.data() as Record<string, unknown>, d.id))
+      .sort((a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime());
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, 'consultationLeads');
+  }
+}
+
+export async function updateConsultationLeadInFirestore(lead: ConsultationLead): Promise<void> {
+  const safeId = sanitizeDocId(lead.id, 'lead');
+  try {
+    const docData = toConsultationLeadDoc({
+      ...lead,
+      id: safeId,
+      updatedAt: new Date().toISOString(),
+    });
+    await setDoc(doc(db, 'consultationLeads', safeId), docData);
+  } catch (error) {
+    handleFirestoreError(error, OperationType.UPDATE, `consultationLeads/${safeId}`);
+  }
+}
+
+export async function deleteConsultationLeadFromFirestore(leadId: string): Promise<void> {
+  const safeId = sanitizeDocId(leadId, 'lead');
+  try {
+    await deleteDoc(doc(db, 'consultationLeads', safeId));
+  } catch (error) {
+    handleFirestoreError(error, OperationType.DELETE, `consultationLeads/${safeId}`);
+  }
+}
+

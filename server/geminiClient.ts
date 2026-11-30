@@ -20,6 +20,9 @@ export interface FreeGenerateOptions {
   contents: any;
   systemInstruction?: string;
   responseMimeType?: string;
+  responseSchema?: Record<string, any>;
+  /** Optional explicit thinking level for primary model (gemini-4-hydrogen) */
+  thinkingLevel?: ThinkingLevel;
   /** Prefer fast lite model first (e.g. short chat/pronunciation) or primary hydrogen first */
   preferFast?: boolean;
   /** Per-attempt timeout in milliseconds */
@@ -57,6 +60,8 @@ export async function generateWithFreeGemini(
     contents,
     systemInstruction,
     responseMimeType,
+    responseSchema,
+    thinkingLevel,
     preferFast = false,
     timeoutMs = 20000,
   } = options;
@@ -73,12 +78,23 @@ export async function generateWithFreeGemini(
       const config: Record<string, any> = {};
       if (systemInstruction) config.systemInstruction = systemInstruction;
       if (responseMimeType) config.responseMimeType = responseMimeType;
+      if (responseSchema) config.responseSchema = responseSchema;
 
-      // Apply appropriate low-latency thinking level per model capability
+      // Apply appropriate thinking level per model capability
       if (model === FREE_PRIMARY_MODEL) {
-        config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW };
+        config.thinkingConfig = {
+          thinkingLevel:
+            thinkingLevel && thinkingLevel !== ThinkingLevel.MINIMAL
+              ? thinkingLevel
+              : ThinkingLevel.LOW,
+        };
       } else if (model === FREE_FAST_MODEL) {
-        config.thinkingConfig = { thinkingLevel: ThinkingLevel.MINIMAL };
+        config.thinkingConfig = {
+          thinkingLevel:
+            thinkingLevel === ThinkingLevel.LOW || thinkingLevel === ThinkingLevel.MEDIUM
+              ? ThinkingLevel.LOW
+              : ThinkingLevel.MINIMAL,
+        };
       }
 
       const response = await withTimeout(

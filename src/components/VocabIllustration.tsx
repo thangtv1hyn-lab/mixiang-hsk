@@ -201,13 +201,17 @@ export function getVocabPhotoUrl(vocab: VocabItem): string {
 interface VocabIllustrationProps {
   vocab: VocabItem;
   compact?: boolean;
+  fillHeight?: boolean;
 }
 
 export const VocabIllustration: React.FC<VocabIllustrationProps> = ({
   vocab,
   compact = false,
+  fillHeight = false,
 }) => {
   const [customUrlInput, setCustomUrlInput] = useState('');
+  const [aiHintInput, setAiHintInput] = useState('');
+  const [aiErrorMsg, setAiErrorMsg] = useState('');
   const [isEditingImage, setIsEditingImage] = useState(false);
   const [isProcessingImage, setIsProcessingImage] = useState(false);
   const [, setRefreshTick] = useState(0);
@@ -252,6 +256,7 @@ export const VocabIllustration: React.FC<VocabIllustrationProps> = ({
     e.stopPropagation();
     if (isProcessingImage) return;
     setIsProcessingImage(true);
+    setAiErrorMsg('');
     try {
       const res = await fetch('/api/gemini/vocab-image', {
         method: 'POST',
@@ -259,24 +264,34 @@ export const VocabIllustration: React.FC<VocabIllustrationProps> = ({
         body: JSON.stringify({
           word: vocab.word,
           pinyin: vocab.pinyin,
+          sinoVietnamese: vocab.sinoVietnamese || '',
           meaning: cleanMeaning || vocab.meaning,
           exampleSentence: vocab.exampleSentence,
+          exampleMeaning: vocab.exampleMeaning || '',
+          category: vocab.category || '',
+          customHint: aiHintInput.trim(),
         }),
       });
-      const data = await safeParseJson<{ svg?: string }>(res);
-      if (res.ok && data.svg) {
-        const compressed = await compressSvgToWebp(data.svg, {
-          maxWidth: 400,
-          maxHeight: 300,
-          quality: 0.76,
-          targetMaxKB: 30,
-        });
-        saveStoredCustomImage(vocab.id, compressed.dataUrl);
-        setIsEditingImage(false);
-        setRefreshTick((t) => t + 1);
+      const data = await safeParseJson<{ svg?: string; error?: string }>(
+        res,
+        'Không thể vẽ ảnh AI lúc này.'
+      );
+      if (!res.ok || !data.svg) {
+        setAiErrorMsg(data.error || 'AI chưa vẽ được ảnh. Hãy thử lại.');
+        return;
       }
-    } catch (err) {
+      const compressed = await compressSvgToWebp(data.svg, {
+        maxWidth: 520,
+        maxHeight: 390,
+        quality: 0.82,
+        targetMaxKB: 34,
+      });
+      saveStoredCustomImage(vocab.id, compressed.dataUrl);
+      setIsEditingImage(false);
+      setRefreshTick((t) => t + 1);
+    } catch (err: any) {
       console.error('Quick AI draw error:', err);
+      setAiErrorMsg(err?.message || 'Lỗi kết nối AI vẽ ảnh.');
     } finally {
       setIsProcessingImage(false);
     }
@@ -288,7 +303,7 @@ export const VocabIllustration: React.FC<VocabIllustrationProps> = ({
         if (isEditingImage) e.stopPropagation();
       }}
       className={`relative overflow-hidden rounded-2xl border border-[#E8DFCE] bg-[#F7F4EC] ${
-        compact ? 'h-28 sm:h-32' : 'h-36 sm:h-44'
+        fillHeight ? 'h-full' : compact ? 'h-28 sm:h-32' : 'h-36 sm:h-44'
       } w-full max-w-[340px] sm:max-w-[380px] mx-auto shadow-xs group`}
     >
       <img
@@ -355,17 +370,29 @@ export const VocabIllustration: React.FC<VocabIllustrationProps> = ({
               value={customUrlInput}
               onChange={(e) => setCustomUrlInput(e.target.value)}
               placeholder="Dán link ảnh (https://...)"
-              className="flex-1 px-2.5 py-1.5 rounded-lg bg-white text-[#1C1E21] text-[12px] font-medium focus:outline-none"
+              className="flex-1 px-2.5 py-1 rounded-lg bg-white text-[#1C1E21] text-[11.5px] font-medium focus:outline-none"
             />
             <button
               type="button"
               onClick={handleSaveCustomPhoto}
-              className="px-2.5 py-1.5 rounded-lg bg-[#C85A43] text-white text-[12px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
+              className="px-2.5 py-1 rounded-lg bg-[#C85A43] text-white text-[11.5px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
             >
               <Check className="w-3.5 h-3.5" />
               <span>Lưu</span>
             </button>
           </div>
+
+          <input
+            type="text"
+            value={aiHintInput}
+            onChange={(e) => setAiHintInput(e.target.value)}
+            placeholder="Gợi ý cảnh Chibi AI vẽ (VD: bé chibi ôm tách trà nóng)..."
+            className="w-full px-2.5 py-1 rounded-lg bg-white/95 text-[#1C1E21] text-[11.5px] font-medium focus:outline-none"
+          />
+
+          {aiErrorMsg && (
+            <p className="text-[10.5px] font-semibold text-rose-300 truncate">{aiErrorMsg}</p>
+          )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
             <div className="flex items-center gap-1.5">
@@ -380,7 +407,7 @@ export const VocabIllustration: React.FC<VocabIllustrationProps> = ({
                 ) : (
                   <Sparkles className="w-3 h-3" />
                 )}
-                <span>{isProcessingImage ? 'Đang xử lý...' : 'Vẽ ảnh AI'}</span>
+                <span>{isProcessingImage ? 'Đang vẽ Chibi...' : 'Vẽ Chibi AI'}</span>
               </button>
 
               <label className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-bold cursor-pointer">

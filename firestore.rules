@@ -330,6 +330,21 @@ service cloud.firestore {
         isValidSiteFooter(data);
     }
 
+    function isValidConsultationLead(data) {
+      return data.keys().hasAll(['id', 'fullName', 'phone', 'targetLevel', 'schedule', 'status', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'fullName', 'phone', 'targetLevel', 'schedule', 'note', 'status', 'adminNote', 'createdAt', 'updatedAt']) &&
+        isValidId(data.id) &&
+        isValidString(data.fullName, 1, 120) &&
+        isValidString(data.phone, 6, 32) &&
+        isValidString(data.targetLevel, 1, 120) &&
+        isValidString(data.schedule, 1, 120) &&
+        isOptionalString(data, 'note', 500) &&
+        data.status in ['new', 'contacted', 'enrolled', 'cancelled'] &&
+        isOptionalString(data, 'adminNote', 1000) &&
+        isValidString(data.createdAt, 1, 64) &&
+        isOptionalString(data, 'updatedAt', 64);
+    }
+
     // =========================================================================
     // CONNECTION PROBE (HEALTH CHECK)
     // =========================================================================
@@ -476,6 +491,24 @@ service cloud.firestore {
       allow get, list: if true;
       allow create, update: if isAdmin() && isValidSiteUIConfig(incoming());
       allow delete: if isAdmin();
+    }
+
+    // =========================================================================
+    // CONSULTATION LEADS (PUBLIC REGISTRATION CREATE — ADMIN READ/MANAGE ONLY)
+    // =========================================================================
+    match /consultationLeads/{leadId} {
+      allow get, list: if isAdmin();
+      allow create: if isValidId(leadId) &&
+        isValidConsultationLead(incoming()) &&
+        incoming().id == leadId &&
+        incoming().status == 'new' &&
+        (!('adminNote' in incoming()) || incoming().adminNote == '');
+      allow update: if isValidId(leadId) &&
+        isAdmin() &&
+        isValidConsultationLead(incoming()) &&
+        incoming().id == existing().id &&
+        incoming().id == leadId;
+      allow delete: if isValidId(leadId) && isAdmin();
     }
   }
 }

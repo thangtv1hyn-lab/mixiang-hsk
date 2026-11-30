@@ -1,5 +1,6 @@
 import { Course, Exam, ForumPost, StudentProfile, VocabItem, AppUser, VocabDeck } from '../types/hsk.js';
 import { CARTOON_AVATAR_PRESETS, DEFAULT_CARTOON_AVATAR } from '../utils/cartoonAvatars.js';
+import { BOYA_HSK1_COURSE, BOYA_HSK1_VOCABULARY } from './boyaHsk1Course.js';
 
 export const INITIAL_VOCABULARY: VocabItem[] = [
   // HSK 1
@@ -436,148 +437,7 @@ export const INITIAL_VOCABULARY: VocabItem[] = [
 ];
 
 export const INITIAL_COURSES: Course[] = [
-  {
-    id: 'c-hsk1',
-    level: 'HSK 1',
-    title: 'Khóa học HSK 1: Nhập môn & Giao tiếp cơ bản',
-    vietnameseTitle: 'HSK 1 - Nhập môn Tiếng Trung Phát Âm & Giao Tiếp Đời Sống',
-    description: 'Nắm vững 150 từ vựng căn bản, bảng chữ cái ngữ âm Pinyin, các nét Hán tự căn bản và những câu chào hỏi, mua sắm đơn giản.',
-    coverImage: '/assets/aistudio/hsk1_2aed1171.png',
-    targetVocabCount: 150,
-    grammarPointsCount: 45,
-    colorScheme: {
-      bg: 'from-amber-500/10 to-orange-500/10',
-      border: 'border-amber-400',
-      text: 'text-amber-700',
-      badge: 'bg-amber-100 text-amber-800 border-amber-300',
-    },
-    lessons: [
-      {
-        id: 'l-hsk1-1',
-        courseId: 'c-hsk1',
-        level: 'HSK 1',
-        lessonNumber: 1,
-        title: '第1课：你好！(Xin chào!)',
-        vietnameseTitle: 'Bài 1: Làm quen & Chào hỏi cơ bản',
-        durationMinutes: 25,
-        description: 'Học cách chào hỏi lịch sự, tự giới thiệu tên, phát âm thanh điệu 1, 2, 3, 4 chuẩn xác.',
-        vocabulary: INITIAL_VOCABULARY.slice(0, 3),
-        grammar: [
-          {
-            id: 'g-1',
-            title: 'Cách chào hỏi với "你好" và "您好"',
-            structure: 'Đại từ nhân xưng + 好！',
-            explanation: '"你好" (nǐ hǎo) dùng cho bạn bè, người ngang hàng hoặc nhỏ tuổi hơn. "您好" (nín hǎo) thể hiện sự kính trọng với người lớn tuổi, thầy cô, cấp trên hoặc đối tác khách hàng.',
-            examples: [
-              { hanzi: '你好！', pinyin: 'Nǐ hǎo!', translation: 'Chào bạn!' },
-              { hanzi: '老师，您好！', pinyin: 'Lǎoshī, nín hǎo!', translation: 'Em chào thầy/cô ạ!' },
-              { hanzi: '你们好！', pinyin: 'Nǐmen hǎo!', translation: 'Chào các bạn!' },
-            ],
-          },
-          {
-            id: 'g-2',
-            title: 'Biến điệu của hai thanh 3 đi liền nhau',
-            structure: 'Thanh 3 + Thanh 3 ➔ Thanh 2 + Thanh 3',
-            explanation: 'Khi hai âm mang thanh 3 đứng cạnh nhau, âm đầu tiên sẽ biến thành thanh 2 khi đọc. Ví dụ: 你 (nǐ) + 好 (hǎo) đọc thành "ní hǎo".',
-            examples: [
-              { hanzi: '你好', pinyin: 'ní hǎo (viết nǐ hǎo)', translation: 'Xin chào' },
-              { hanzi: '很好', pinyin: 'hén hǎo (viết hěn hǎo)', translation: 'Rất tốt' },
-            ],
-          },
-        ],
-        dialogue: [
-          {
-            id: 'd-1',
-            speaker: 'Lý Hoa',
-            chinese: '你好！我叫李华。你叫什么名字？',
-            pinyin: 'Nǐ hǎo! Wǒ jiào Lǐ Huá. Nǐ jiào shénme míngzi?',
-            vietnamese: 'Xin chào! Tôi tên là Lý Hoa. Bạn tên là gì?',
-          },
-          {
-            id: 'd-2',
-            speaker: 'Minh',
-            chinese: '你好，李华！我叫明，很高兴认识你。',
-            pinyin: 'Nǐ hǎo, Lǐ Huá! Wǒ jiào Míng, hěn gāoxìng rènshi nǐ.',
-            vietnamese: 'Chào Lý Hoa! Tôi tên là Minh, rất vui được làm quen với bạn.',
-          },
-          {
-            id: 'd-3',
-            speaker: 'Lý Hoa',
-            chinese: '我也很高兴认识你！',
-            pinyin: 'Wǒ yě hěn gāoxìng rènshi nǐ!',
-            vietnamese: 'Tôi cũng rất vui được quen biết bạn!',
-          },
-        ],
-        practiceQuestions: [
-          {
-            id: 'pq-1',
-            type: 'single_choice',
-            question: 'Khi chào người lớn tuổi hơn hoặc cấp trên một cách trang trọng, ta nên nói:',
-            options: ['A. 你好 (Nǐ hǎo)', 'B. 您好 (Nín hǎo)', 'C. 再见 (Zàijiàn)', 'D. 谢谢 (Xièxie)'],
-            correctAnswer: 1,
-            explanation: '您 (nín) là cách gọi kính ngữ trang trọng của 你 (nǐ).',
-          },
-          {
-            id: 'pq-2',
-            type: 'single_choice',
-            question: 'Hai chữ "很好" (hěn hǎo) khi phát âm theo quy tắc biến điệu thanh 3 sẽ đọc là:',
-            options: ['A. hèn hǎo', 'B. hén hǎo', 'C. hēn hǎo', 'D. hěn hào'],
-            correctAnswer: 1,
-            explanation: 'Hai thanh 3 đi liền nhau thì âm thứ nhất đọc thành thanh 2: hén hǎo.',
-          },
-        ],
-      },
-      {
-        id: 'l-hsk1-2',
-        courseId: 'c-hsk1',
-        level: 'HSK 1',
-        lessonNumber: 2,
-        title: '第2课：谢谢你！(Cảm ơn bạn!)',
-        vietnameseTitle: 'Bài 2: Lời cảm ơn và xin lỗi trong đời sống',
-        durationMinutes: 30,
-        description: 'Cách biểu đạt lòng biết ơn "谢谢", hồi đáp "不客气", và cách xin lỗi "对不起", "没关系".',
-        vocabulary: INITIAL_VOCABULARY.slice(1, 4),
-        grammar: [
-          {
-            id: 'g-3',
-            title: 'Phó từ phủ định "不" (bù)',
-            structure: '不 + Động từ / Tính từ',
-            explanation: '"不" dùng để phủ định hành động ở hiện tại, tương lai hoặc tính chất. Khi đứng trước âm thanh 4, "不" biến điệu thành thanh 2 "bú". Ví dụ: 不是 (bú shì), 不客气 (bú kèqi).',
-            examples: [
-              { hanzi: '不客气！', pinyin: 'Bú kèqi!', translation: 'Đừng khách sáo / Không có chi!' },
-              { hanzi: '我不是中国人。', pinyin: 'Wǒ bú shì Zhōngguó rén.', translation: 'Tôi không phải người Trung Quốc.' },
-            ],
-          },
-        ],
-        dialogue: [
-          {
-            id: 'd-2-1',
-            speaker: 'Trương Vĩ',
-            chinese: '这是你的书，谢谢你！',
-            pinyin: 'Zhè shì nǐ de shū, xièxie nǐ!',
-            vietnamese: 'Đây là sách của bạn, cảm ơn bạn nhé!',
-          },
-          {
-            id: 'd-2-2',
-            speaker: 'Lan Anh',
-            chinese: '不客气，慢慢看吧。',
-            pinyin: 'Bú kèqi, mànman kàn ba.',
-            vietnamese: 'Không có gì đâu, bạn cứ đọc từ từ nhé.',
-          },
-        ],
-        practiceQuestions: [
-          {
-            id: 'pq-2-1',
-            type: 'single_choice',
-            question: 'Khi ai đó nói "谢谢你！", câu đáp lại lịch sự nhất là:',
-            options: ['A. 对不起', 'B. 不客气', 'C. 没关系', 'D. 再见'],
-            correctAnswer: 1,
-            explanation: '"不客气" nghĩa là "Không có chi / Đừng khách sáo".',
-          },
-        ],
-      },
-    ],
-  },
+  BOYA_HSK1_COURSE,
   {
     id: 'c-hsk2',
     level: 'HSK 2',
@@ -1380,15 +1240,18 @@ export const INITIAL_VOCAB_DECKS: VocabDeck[] = [
   },
   {
     id: 'deck-boya-elem-1',
-    title: 'Giáo trình Boya Sơ Cấp 1 (博雅汉语·初级起步篇 I)',
-    vietnameseTitle: 'Du học sinh, Ký túc xá, Thư viện & Đời sống giảng đường',
-    description: 'Trọn bộ từ vựng trọng tâm theo bài khóa Giáo trình Boya Sơ cấp 1: làm quen bạn mới, ký túc xá, thư viện và nhà ăn trường học.',
+    title: 'Giáo trình Boya Sơ Cấp 1 — 15 Bài Hoàn Chỉnh (博雅汉语·初级起步篇 I)',
+    vietnameseTitle: 'Trọn bộ từ vựng 15 bài Boya HSK 1: Du học sinh, Ký túc xá, Thư viện & Đời sống',
+    description: 'Trọn bộ từ vựng trọng tâm theo 15 bài khóa Giáo trình Boya Sơ cấp 1: chào hỏi, quốc tịch, thư viện, gia đình, ẩm thực, mua sắm, thời tiết và giao thông.',
     level: 'HSK 1',
     category: 'Giáo trình Boya - Sơ cấp 1',
     color: 'emerald',
     createdAt: '2026-11-01',
     createdBy: 'system',
-    cards: INITIAL_VOCABULARY.filter((v) => v.category?.includes('Giáo trình Boya - Sơ cấp 1')),
+    cards: [
+      ...BOYA_HSK1_VOCABULARY,
+      ...INITIAL_VOCABULARY.filter((v) => v.category?.includes('Giáo trình Boya - Sơ cấp 1')),
+    ],
   },
   {
     id: 'deck-boya-elem-2',

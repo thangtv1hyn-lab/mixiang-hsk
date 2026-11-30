@@ -296,5 +296,20 @@ export interface SiteUIConfig {
   motto: string;
 }
 
+export type ConsultationStatus = 'new' | 'contacted' | 'enrolled' | 'cancelled';
+
+export interface ConsultationLead {
+  id: string;
+  fullName: string;
+  phone: string;
+  targetLevel: string;
+  schedule: string;
+  note?: string;
+  status: ConsultationStatus;
+  adminNote?: string;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 
 

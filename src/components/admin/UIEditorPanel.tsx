@@ -17,6 +17,7 @@ import {
   Plus,
   Trash2,
   Save,
+  X,
 } from 'lucide-react';
 import {
   useHSK,
@@ -74,8 +75,13 @@ export const UIEditorPanel: React.FC = () => {
     setSavedText(message);
     setSavedNotice(true);
     setHasUnsavedChanges(false);
-    setTimeout(() => setSavedNotice(false), 3500);
   };
+
+  React.useEffect(() => {
+    if (!savedNotice) return;
+    const timer = window.setTimeout(() => setSavedNotice(false), 3200);
+    return () => window.clearTimeout(timer);
+  }, [savedNotice, savedText]);
 
   const handleFieldChange = (partial: Partial<SiteUIConfig>) => {
     setErrorNotice(null);
@@ -89,7 +95,7 @@ export const UIEditorPanel: React.FC = () => {
     const res = await saveSiteUIConfigNow({ ...siteUIConfig });
     setIsSaving(false);
     if (res.success) {
-      triggerSavedNotice(res.message || 'Đã lưu cấu hình giao diện & logo lên Cloud thành công!');
+      triggerSavedNotice(res.message || 'Đã lưu cấu hình giao diện & hình ảnh lên Cloud thành công!');
     } else {
       setErrorNotice(res.message || 'Không thể lưu giao diện. Vui lòng thử lại.');
     }
@@ -154,9 +160,33 @@ export const UIEditorPanel: React.FC = () => {
         isLogo ? 48000 : 110000
       );
 
-      // Automatically clean any legacy 180KB broken image on OTHER fields only if needed? No, keep user edits explicit
-      const nextConfig: SiteUIConfig = {
+      const baseClean: SiteUIConfig = {
         ...siteUIConfig,
+        headerLogoUrl: isCorruptedLegacyImage(siteUIConfig.headerLogoUrl)
+          ? ''
+          : siteUIConfig.headerLogoUrl,
+        footerLogoUrl: isCorruptedLegacyImage(siteUIConfig.footerLogoUrl)
+          ? DEFAULT_SITE_UI_CONFIG.footerLogoUrl
+          : siteUIConfig.footerLogoUrl,
+        poster1Url: isCorruptedLegacyImage(siteUIConfig.poster1Url)
+          ? DEFAULT_SITE_UI_CONFIG.poster1Url
+          : siteUIConfig.poster1Url,
+        poster2Url: isCorruptedLegacyImage(siteUIConfig.poster2Url)
+          ? DEFAULT_SITE_UI_CONFIG.poster2Url
+          : siteUIConfig.poster2Url,
+        classroomMoments: momentsList.map((m, i) =>
+          isCorruptedLegacyImage(m.image)
+            ? {
+                ...m,
+                image:
+                  DEFAULT_CLASSROOM_MOMENTS[i % DEFAULT_CLASSROOM_MOMENTS.length]?.image ||
+                  '/assets/aistudio/image_f2d52981.png',
+              }
+            : m
+        ),
+      };
+      const nextConfig: SiteUIConfig = {
+        ...baseClean,
         [field]: dataUrl,
       };
       const saveRes = await saveSiteUIConfigNow(nextConfig);
@@ -197,11 +227,32 @@ export const UIEditorPanel: React.FC = () => {
 
     try {
       const dataUrl = await compressImageToDataUrl(file, 720, false, 65000);
-      const updated = momentsList.map((item, idx) =>
-        idx === index ? { ...item, image: dataUrl } : item
-      );
+      const updated = momentsList.map((item, idx) => {
+        if (idx === index) return { ...item, image: dataUrl };
+        if (isCorruptedLegacyImage(item.image)) {
+          return {
+            ...item,
+            image:
+              DEFAULT_CLASSROOM_MOMENTS[idx % DEFAULT_CLASSROOM_MOMENTS.length]?.image ||
+              '/assets/aistudio/image_f2d52981.png',
+          };
+        }
+        return item;
+      });
       const nextConfig: SiteUIConfig = {
         ...siteUIConfig,
+        headerLogoUrl: isCorruptedLegacyImage(siteUIConfig.headerLogoUrl)
+          ? ''
+          : siteUIConfig.headerLogoUrl,
+        footerLogoUrl: isCorruptedLegacyImage(siteUIConfig.footerLogoUrl)
+          ? DEFAULT_SITE_UI_CONFIG.footerLogoUrl
+          : siteUIConfig.footerLogoUrl,
+        poster1Url: isCorruptedLegacyImage(siteUIConfig.poster1Url)
+          ? DEFAULT_SITE_UI_CONFIG.poster1Url
+          : siteUIConfig.poster1Url,
+        poster2Url: isCorruptedLegacyImage(siteUIConfig.poster2Url)
+          ? DEFAULT_SITE_UI_CONFIG.poster2Url
+          : siteUIConfig.poster2Url,
         classroomMoments: updated,
       };
       const saveRes = await saveSiteUIConfigNow(nextConfig);
@@ -255,18 +306,64 @@ export const UIEditorPanel: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {/* Popup thông báo Đã lưu (không đẩy hay bóp méo bố cục header) */}
+      {savedNotice && (
+        <div
+          role="dialog"
+          aria-live="polite"
+          aria-label="Thông báo đã lưu"
+          onClick={() => setSavedNotice(false)}
+          className="fixed inset-0 z-50 bg-black/35 backdrop-blur-[2px] flex items-center justify-center p-4"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bg-white rounded-3xl border-2 border-emerald-200 shadow-2xl max-w-sm w-full p-6 text-center space-y-4 relative"
+          >
+            <button
+              type="button"
+              onClick={() => setSavedNotice(false)}
+              aria-label="Đóng thông báo"
+              className="absolute top-3.5 right-3.5 w-8 h-8 rounded-full hover:bg-slate-100 text-slate-400 hover:text-slate-700 flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+
+            <div className="w-14 h-14 rounded-2xl bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto">
+              <CheckCircle2 className="w-8 h-8" />
+            </div>
+
+            <div className="space-y-1.5">
+              <h4 className="font-sans text-[19px] font-extrabold text-[#18181B]">
+                Đã lưu thành công!
+              </h4>
+              <p className="text-[14px] text-slate-600 leading-relaxed">
+                {savedText}
+              </p>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => setSavedNotice(false)}
+              className="w-full py-2.5 min-h-[44px] rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[14px] transition-colors cursor-pointer"
+            >
+              Đóng
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Top Action Bar */}
       <div className="bg-white rounded-3xl border-2 border-[#E8DFCE] p-6 shadow-2xs space-y-4">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FFF5F3] text-red-700 text-[12px] font-extrabold border border-red-200">
-              <Palette className="w-3.5 h-3.5" />
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+          <div className="space-y-1.5 flex-1 min-w-0">
+            <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#FFF5F3] text-red-700 text-[12px] font-extrabold border border-red-200 whitespace-nowrap">
+              <Palette className="w-3.5 h-3.5 shrink-0" />
               <span>TRÌNH CHỈNH SỬA GIAO DIỆN &amp; LOGO</span>
             </div>
-            <h3 className="font-sans font-extrabold text-[#18181B] text-[21px] sm:text-[23px] tracking-tight">
+            <h3 className="font-sans font-extrabold text-[#18181B] text-[20px] sm:text-[22px] tracking-tight leading-snug">
               Tùy chỉnh Logo, Màu sắc, Poster &amp; Khoảnh khắc Lớp học
             </h3>
-            <p className="text-[14.5px] text-slate-600">
+            <p className="text-[14px] text-slate-600 leading-relaxed">
               Ảnh tải lên được tự động nén gọn chuẩn WebP/JPG để lưu nhanh trên Cloud (đang dùng{' '}
               <strong className={usedKB > 800 ? 'text-rose-700' : 'text-[#18181B]'}>
                 {usedKB} KB / {maxKB} KB
@@ -276,32 +373,28 @@ export const UIEditorPanel: React.FC = () => {
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-            {uploadingSlot && (
-              <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-amber-50 text-amber-800 border border-amber-200 text-[13px] font-bold">
-                <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Đang nén &amp; lưu ảnh...</span>
-              </span>
-            )}
-
-            {savedNotice && !uploadingSlot && (
-              <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-50 text-emerald-700 border border-emerald-200 text-[13px] font-bold">
-                <CheckCircle2 className="w-4 h-4 text-emerald-600" />
-                <span>{savedText}</span>
-              </span>
-            )}
-
             <button
               type="button"
               disabled={isSaving || Boolean(uploadingSlot)}
               onClick={handleExplicitSave}
-              className={`px-5 py-2.5 min-h-[44px] rounded-2xl font-bold text-[14px] flex items-center gap-2 cursor-pointer transition-all shadow-xs disabled:opacity-60 ${
+              className={`px-5 py-2.5 min-h-[44px] rounded-2xl font-bold text-[14px] flex items-center gap-2 cursor-pointer transition-all shadow-xs disabled:opacity-60 whitespace-nowrap ${
                 hasUnsavedChanges
                   ? 'bg-[#C85A43] hover:bg-[#B24A34] text-white ring-2 ring-[#C85A43]/30'
                   : 'bg-[#C85A43] hover:bg-[#B24A34] text-white'
               }`}
             >
-              {isSaving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
-              <span>{isSaving ? 'Đang lưu...' : 'Lưu thay đổi'}</span>
+              {isSaving || uploadingSlot ? (
+                <Loader2 className="w-4 h-4 animate-spin" />
+              ) : (
+                <Save className="w-4 h-4" />
+              )}
+              <span>
+                {uploadingSlot
+                  ? 'Đang nén ảnh...'
+                  : isSaving
+                  ? 'Đang lưu...'
+                  : 'Lưu thay đổi'}
+              </span>
             </button>
 
             <button
@@ -310,7 +403,7 @@ export const UIEditorPanel: React.FC = () => {
                 setActiveTab('home');
                 window.scrollTo({ top: 0, behavior: 'smooth' });
               }}
-              className="px-4 py-2.5 min-h-[44px] rounded-2xl bg-[#18181B] hover:bg-black text-white font-bold text-[13.5px] flex items-center gap-2 cursor-pointer transition-colors"
+              className="px-4 py-2.5 min-h-[44px] rounded-2xl bg-[#18181B] hover:bg-black text-white font-bold text-[13.5px] flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
             >
               <Eye className="w-4 h-4 text-amber-300" />
               <span>Xem Trang Chủ</span>
@@ -322,7 +415,7 @@ export const UIEditorPanel: React.FC = () => {
                 resetSiteUIConfig();
                 triggerSavedNotice('Đã khôi phục giao diện & logo mặc định!');
               }}
-              className="px-4 py-2.5 min-h-[44px] rounded-2xl bg-[#FAF7F0] hover:bg-[#FFF5F3] text-[#18181B] hover:text-red-700 border border-[#E8DFCE] font-bold text-[13.5px] flex items-center gap-2 cursor-pointer transition-colors"
+              className="px-4 py-2.5 min-h-[44px] rounded-2xl bg-[#FAF7F0] hover:bg-[#FFF5F3] text-[#18181B] hover:text-red-700 border border-[#E8DFCE] font-bold text-[13.5px] flex items-center gap-2 cursor-pointer transition-colors whitespace-nowrap"
             >
               <RotateCcw className="w-4 h-4 text-red-600" />
               <span>Khôi phục mặc định</span>

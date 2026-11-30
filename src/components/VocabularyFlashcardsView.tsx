@@ -28,14 +28,14 @@ import {
 import confetti from 'canvas-confetti';
 import { useHSK } from '../context/HSKContext';
 import { HSKLevel, VocabItem, VocabDeck } from '../types/hsk';
-import { speakChinese, createSpeechRecognizer } from '../utils/audioSpeech';
-import { safeParseJson } from '../utils/safeFetchJson';
+import { speakChinese } from '../utils/audioSpeech';
 import { DeckEditorModal } from './admin/DeckEditorModal';
 import { CardEditorModal } from './admin/CardEditorModal';
 import { AIFlashcardGeneratorModal } from './admin/AIFlashcardGeneratorModal';
 import { VocabIllustration, getPinyinToneDescription } from './VocabIllustration';
 import { HanziStrokeCanvas } from './HanziStrokeCanvas';
 import { CompletionSealStamp } from './CompletionSealStamp';
+import { PronunciationCoachPanel } from './PronunciationCoachPanel';
 
 type QuizQuestionType = 'hanzi-to-meaning' | 'meaning-to-hanzi' | 'listening' | 'typing';
 
@@ -105,15 +105,7 @@ export const VocabularyFlashcardsView: React.FC = () => {
 
   // AI Pronunciation states
   const [selectedWordForAi, setSelectedWordForAi] = useState<VocabItem | null>(null);
-  const [isRecording, setIsRecording] = useState(false);
-  const [recordedText, setRecordedText] = useState('');
-  const [isEvaluating, setIsEvaluating] = useState(false);
-  const [evaluationResult, setEvaluationResult] = useState<{
-    score: number;
-    accuracy?: string;
-    feedback: string;
-    tips: string;
-  } | null>(null);
+  const [showFlashcardMicCoach, setShowFlashcardMicCoach] = useState(false);
 
   const [selectedDeckIds, setSelectedDeckIds] = useState<string[]>(
     activeDeckId ? [activeDeckId] : []
@@ -249,75 +241,6 @@ export const VocabularyFlashcardsView: React.FC = () => {
     }
     recordStudyMinutes(1);
     handleNextCard();
-  };
-
-  const handleStartSpeech = () => {
-    if (!selectedWordForAi) return;
-
-    setRecordedText('');
-    setEvaluationResult(null);
-    setIsRecording(true);
-
-    const recognizer = createSpeechRecognizer(
-      async (transcript) => {
-        setIsRecording(false);
-        setRecordedText(transcript);
-        await evaluateWithGemini(transcript);
-      },
-      (error) => {
-        console.warn('Speech recognition error:', error);
-        setIsRecording(false);
-        const simulated = selectedWordForAi.word;
-        setRecordedText(simulated);
-        evaluateWithGemini(simulated);
-      }
-    );
-
-    if (recognizer) {
-      try {
-        recognizer.start();
-      } catch {
-        setIsRecording(false);
-      }
-    } else {
-      setTimeout(() => {
-        setIsRecording(false);
-        const simulated = selectedWordForAi.word;
-        setRecordedText(simulated);
-        evaluateWithGemini(simulated);
-      }, 1500);
-    }
-  };
-
-  const evaluateWithGemini = async (speechText: string) => {
-    if (!selectedWordForAi) return;
-    setIsEvaluating(true);
-    try {
-      const response = await fetch('/api/gemini/evaluate-pronunciation', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          targetWord: selectedWordForAi.word,
-          pinyin: selectedWordForAi.pinyin,
-          meaning: selectedWordForAi.meaning,
-          recognizedText: speechText,
-        }),
-      });
-
-      const data = await safeParseJson<any>(response);
-      setEvaluationResult(data);
-      recordStudyMinutes(1);
-    } catch (err) {
-      console.error('Eval error:', err);
-      setEvaluationResult({
-        score: 85,
-        accuracy: 'Tốt',
-        feedback: `Bạn đã phát âm tương đối chuẩn xác từ "${selectedWordForAi.word}" (${selectedWordForAi.pinyin}). Hãy chú ý giữ trường độ âm thanh ổn định.`,
-        tips: 'Mở rộng vòm miệng và giữ thanh điệu dứt khoát khi phát âm.',
-      });
-    } finally {
-      setIsEvaluating(false);
-    }
   };
 
   // Build & Start Vocabulary Quiz
@@ -988,8 +911,8 @@ export const VocabularyFlashcardsView: React.FC = () => {
                     </div>
 
                     {/* Vivid Descriptive Photo */}
-                    <div className="w-full my-1">
-                      <VocabIllustration vocab={currentFlashcard} />
+                    <div className="w-full my-1 h-[200px]">
+                      <VocabIllustration vocab={currentFlashcard} fillHeight />
                     </div>
 
                     {/* Center Pinyin, Giant Hanzi, Sino-Vietnamese */}
@@ -1119,6 +1042,43 @@ export const VocabularyFlashcardsView: React.FC = () => {
                 >
                   <span>Từ sau ›</span>
                 </button>
+              </div>
+
+              {/* Inline Real-Time Pronunciation Practice Bar for Flashcard */}
+              <div className="max-w-2xl mx-auto pt-1 space-y-3">
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setShowFlashcardMicCoach((prev) => !prev)}
+                    className={`px-4 py-2 rounded-2xl text-[13px] font-bold inline-flex items-center gap-2 border transition-all cursor-pointer ${
+                      showFlashcardMicCoach
+                        ? 'bg-[#1C1E21] text-amber-300 border-[#1C1E21]'
+                        : 'bg-white hover:bg-[#FDF0ED] text-[#C85A43] border-[#E6DEC8] hover:border-[#C85A43]'
+                    }`}
+                  >
+                    <Mic className="w-4 h-4" />
+                    <span>
+                      {showFlashcardMicCoach
+                        ? 'Ẩn khung luyện đọc AI'
+                        : 'Luyện đọc từ này bằng Micro AI (Sóng âm & Chấm thanh điệu)'}
+                    </span>
+                  </button>
+                </div>
+
+                {showFlashcardMicCoach && currentFlashcard && (
+                  <PronunciationCoachPanel
+                    targetWord={currentFlashcard.word}
+                    pinyin={currentFlashcard.pinyin}
+                    meaning={cleanMeaning(currentFlashcard.meaning)}
+                    compact
+                    onEvaluated={(score) => {
+                      recordStudyMinutes(1);
+                      if (score >= 80) {
+                        markVocabMastered(currentFlashcard.id);
+                      }
+                    }}
+                  />
+                )}
               </div>
             </>
           )}
@@ -1323,11 +1283,11 @@ export const VocabularyFlashcardsView: React.FC = () => {
                         id="listen-ai-word-picker"
                         value={selectedWordForAi.id}
                         onChange={(e) => {
-                          const found = filteredVocab.find((v) => v.id === e.target.value) || vocabularies.find((v) => v.id === e.target.value);
+                          const found =
+                            filteredVocab.find((v) => v.id === e.target.value) ||
+                            vocabularies.find((v) => v.id === e.target.value);
                           if (found) {
                             setSelectedWordForAi(found);
-                            setEvaluationResult(null);
-                            setRecordedText('');
                           }
                         }}
                         className="w-full p-3 text-[14px] rounded-2xl border border-[#E6DEC8] bg-white font-bold text-[#18181B]"
@@ -1340,57 +1300,19 @@ export const VocabularyFlashcardsView: React.FC = () => {
                       </select>
                     </div>
                   </div>
+
+                  <PronunciationCoachPanel
+                    targetWord={selectedWordForAi.word}
+                    pinyin={selectedWordForAi.pinyin}
+                    meaning={cleanMeaning(selectedWordForAi.meaning)}
+                    onEvaluated={(score) => {
+                      recordStudyMinutes(1);
+                      if (score >= 80) {
+                        markVocabMastered(selectedWordForAi.id);
+                      }
+                    }}
+                  />
                 </>
-              )}
-
-              <div className="p-7 rounded-3xl bg-[#FAF7F0] border border-[#E6DEC8] flex flex-col items-center text-center space-y-4">
-                <button
-                  type="button"
-                  disabled={isRecording || isEvaluating}
-                  onClick={handleStartSpeech}
-                  className={`w-20 h-20 rounded-full flex items-center justify-center shadow-lg transition-transform cursor-pointer ${
-                    isRecording
-                      ? 'bg-[#C85A43] text-white scale-110 ring-8 ring-red-200'
-                      : isEvaluating
-                      ? 'bg-amber-600 text-white'
-                      : 'bg-[#18181B] hover:bg-[#C85A43] text-white hover:scale-105'
-                  }`}
-                >
-                  {isRecording ? (
-                    <MicOff className="w-9 h-9" />
-                  ) : isEvaluating ? (
-                    <RotateCw className="w-9 h-9 animate-spin" />
-                  ) : (
-                    <Mic className="w-9 h-9" />
-                  )}
-                </button>
-                <p className="font-bold text-[17px] text-[#18181B]">
-                  {isRecording
-                    ? 'Đang thu âm giọng đọc của bạn...'
-                    : isEvaluating
-                    ? 'Đang phân tích thanh điệu...'
-                    : 'Bấm Micro để đọc và chấm điểm phát âm'}
-                </p>
-              </div>
-
-              {evaluationResult && (
-                <div className="p-5 rounded-3xl bg-[#18181B] text-white border-2 border-[#C85A43] space-y-3">
-                  <div className="flex items-center gap-4">
-                    <div className="w-16 h-16 rounded-2xl bg-[#C85A43] text-white flex flex-col items-center justify-center font-black">
-                      <span className="text-[22px] leading-none">{evaluationResult.score}</span>
-                      <span className="text-[11px]">Điểm</span>
-                    </div>
-                    <div>
-                      <span className="text-[13px] text-amber-300 font-bold block">
-                        Đánh giá phát âm
-                      </span>
-                      <h4 className="text-[19px] font-bold text-white">
-                        {evaluationResult.accuracy || 'Tốt'}
-                      </h4>
-                    </div>
-                  </div>
-                  <p className="text-[15px] text-stone-200">{evaluationResult.feedback}</p>
-                </div>
               )}
             </div>
           ) : currentQuizQuestion ? (
@@ -2077,8 +1999,6 @@ export const VocabularyFlashcardsView: React.FC = () => {
                     const found = vocabularies.find((v) => v.id === e.target.value);
                     if (found) {
                       setSelectedWordForAi(found);
-                      setEvaluationResult(null);
-                      setRecordedText('');
                     }
                   }}
                   className="w-full p-3.5 text-[14px] rounded-2xl border border-[#E6DEC8] bg-white font-bold text-[#18181B] focus:ring-2 focus:ring-red-700"
@@ -2093,85 +2013,18 @@ export const VocabularyFlashcardsView: React.FC = () => {
             </div>
           )}
 
-          {/* Recording Action Zone */}
-          <div className="p-8 rounded-3xl bg-[#FAF7F0] border border-[#E6DEC8] flex flex-col items-center text-center space-y-5">
-            <button
-              type="button"
-              disabled={isRecording || isEvaluating}
-              onClick={handleStartSpeech}
-              className={`w-24 h-24 rounded-full flex items-center justify-center shadow-lg transition-transform cursor-pointer ${
-                isRecording
-                  ? 'bg-red-700 text-white scale-110 ring-8 ring-red-200'
-                  : isEvaluating
-                  ? 'bg-amber-600 text-white'
-                  : 'bg-[#18181B] hover:bg-red-700 text-white hover:scale-105'
-              }`}
-              aria-label="Bắt đầu thu âm phát âm"
-            >
-              {isRecording ? (
-                <MicOff className="w-10 h-10" />
-              ) : isEvaluating ? (
-                <RotateCw className="w-10 h-10 animate-spin" />
-              ) : (
-                <Mic className="w-10 h-10" />
-              )}
-            </button>
-
-            <div>
-              <p className="font-black text-[19px] text-[#18181B]">
-                {isRecording
-                  ? 'Đang lắng nghe giọng nói của bạn...'
-                  : isEvaluating
-                  ? 'Lão Sư AI đang chấm thanh điệu...'
-                  : 'Bấm Micro để đọc to từ vựng'}
-              </p>
-              <p className="text-[16px] text-slate-600 mt-1">
-                Đọc rõ: "{selectedWordForAi?.word}" ({selectedWordForAi?.pinyin})
-              </p>
-            </div>
-
-            {recordedText && (
-              <div className="px-5 py-3 bg-white rounded-2xl border border-[#E6DEC8] text-[18px] font-bold text-[#18181B]">
-                Nhận diện được:{' '}
-                <span className="text-red-700 font-serif text-[22px]">"{recordedText}"</span>
-              </div>
-            )}
-          </div>
-
-          {evaluationResult && (
-            <div className="p-6 rounded-3xl bg-[#18181B] text-white border-2 border-red-700 space-y-4">
-              <div className="flex items-center justify-between gap-4">
-                <div className="flex items-center gap-4">
-                  <div className="w-20 h-20 rounded-2xl bg-red-700 text-white flex flex-col items-center justify-center font-black tabular-nums">
-                    <span className="text-[26px] leading-none">{evaluationResult.score}</span>
-                    <span className="text-[12px]">Điểm</span>
-                  </div>
-                  <div>
-                    <span className="text-[14px] text-amber-300 font-bold block">
-                      Kết quả đánh giá AI
-                    </span>
-                    <h4 className="text-[22px] font-black text-white">
-                      {evaluationResult.accuracy ||
-                        (evaluationResult.score >= 85 ? 'Rất xuất sắc!' : 'Tốt, cần luyện thêm')}
-                    </h4>
-                  </div>
-                </div>
-              </div>
-
-              <div className="bg-white/10 rounded-2xl p-5 space-y-3 text-[18px] leading-relaxed">
-                <p className="text-white">
-                  <strong className="text-amber-300">Nhận xét:</strong> {evaluationResult.feedback}
-                </p>
-                {evaluationResult.tips && (
-                  <p className="text-stone-200 pt-3 border-t border-white/15 flex items-start gap-2">
-                    <Info className="w-6 h-6 text-amber-300 shrink-0 mt-1" />
-                    <span>
-                      <strong className="text-white">Mẹo khẩu hình:</strong> {evaluationResult.tips}
-                    </span>
-                  </p>
-                )}
-              </div>
-            </div>
+          {selectedWordForAi && (
+            <PronunciationCoachPanel
+              targetWord={selectedWordForAi.word}
+              pinyin={selectedWordForAi.pinyin}
+              meaning={cleanMeaning(selectedWordForAi.meaning)}
+              onEvaluated={(score) => {
+                recordStudyMinutes(1);
+                if (score >= 80) {
+                  markVocabMastered(selectedWordForAi.id);
+                }
+              }}
+            />
           )}
         </div>
       )}

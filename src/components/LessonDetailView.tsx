@@ -19,6 +19,7 @@ import {
   ChevronDown,
   ChevronUp,
   Clock,
+  Grid3X3,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { Lesson } from '../types/hsk';
@@ -26,6 +27,7 @@ import { useHSK } from '../context/HSKContext';
 import { speakChinese, stopSpeaking } from '../utils/audioSpeech';
 import { VocabIllustration } from './VocabIllustration';
 import { CompletionSealStamp } from './CompletionSealStamp';
+import { PinyinChartBoard } from './PinyinChartBoard';
 import chibiBoyAvatar from '../assets/images/chibi_student_boy_1795167987005.jpg';
 import chibiTeacherAvatar from '../assets/images/chibi_teacher_girl_1795168016692.jpg';
 
@@ -47,7 +49,12 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({ lesson, onBa
     recordStudyMinutes,
   } = useHSK();
 
-  const [activeTab, setActiveTab] = useState<'vocab' | 'grammar' | 'dialogue' | 'practice'>('vocab');
+  const isPhoneticsIntroLesson =
+    lesson.id === 'l-hsk1-0' || (lesson.level === 'HSK 1' && lesson.lessonNumber === 0);
+
+  const [activeTab, setActiveTab] = useState<
+    'phonetics' | 'vocab' | 'grammar' | 'dialogue' | 'practice'
+  >(isPhoneticsIntroLesson ? 'phonetics' : 'vocab');
   const [practiceAnswers, setPracticeAnswers] = useState<{ [qId: string]: number }>({});
   const [isPlayingAudio, setIsPlayingAudio] = useState<string | null>(null);
   const [activeDialogueIndex, setActiveDialogueIndex] = useState<number | null>(null);
@@ -100,7 +107,12 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({ lesson, onBa
     setShowStampOverlay(false);
     setIsOverlayCardThumping(false);
     setIsHeaderCardThumping(false);
-  }, [lesson.id]);
+    setActiveTab(
+      lesson.id === 'l-hsk1-0' || (lesson.level === 'HSK 1' && lesson.lessonNumber === 0)
+        ? 'phonetics'
+        : 'vocab'
+    );
+  }, [lesson.id, lesson.level, lesson.lessonNumber]);
 
   // Dismiss achievement stamp overlay via Escape key
   useEffect(() => {
@@ -503,6 +515,15 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({ lesson, onBa
       {/* Tab switcher (Nền Be #F5EFEB đồng bộ Khóa học / Đề thi) */}
       <div className="flex flex-wrap items-center gap-2 p-1.5 bg-[#F5EFEB] rounded-2xl border border-[#E8DFCE]">
         {[
+          ...(isPhoneticsIntroLesson
+            ? [
+                {
+                  id: 'phonetics',
+                  label: 'Bảng 21 Thanh mẫu & 36 Vận mẫu',
+                  icon: Grid3X3,
+                },
+              ]
+            : []),
           { id: 'vocab', label: `Từ vựng (${lesson.vocabulary.length})`, icon: BookOpen },
           { id: 'grammar', label: `Ngữ pháp (${lesson.grammar.length})`, icon: FileText },
           { id: 'dialogue', label: `Hội thoại (${lesson.dialogue.length})`, icon: MessageCircle },
@@ -515,7 +536,7 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({ lesson, onBa
               key={tab.id}
               type="button"
               onClick={() => setActiveTab(tab.id as any)}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-[14px] sm:text-[16px] font-extrabold transition-all whitespace-nowrap cursor-pointer ${
+              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-[14px] sm:text-[15.5px] font-extrabold transition-all whitespace-nowrap cursor-pointer ${
                 isActive
                   ? 'bg-red-700 text-white shadow-sm'
                   : 'text-[#18181B] hover:bg-white hover:text-red-700'
@@ -527,6 +548,13 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({ lesson, onBa
           );
         })}
       </div>
+
+      {/* Dedicated Tab 0 (Lesson 0 Only): Interactive 21 Initials & 36 Finals Matrix */}
+      {isPhoneticsIntroLesson && activeTab === 'phonetics' && (
+        <div className="space-y-6">
+          <PinyinChartBoard mode="all" />
+        </div>
+      )}
 
       {/* Tab 1: Vocabulary */}
       {activeTab === 'vocab' && (
@@ -661,31 +689,60 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({ lesson, onBa
       {/* Tab 2: Grammar */}
       {activeTab === 'grammar' && (
         <div className="space-y-6">
-          {lesson.grammar.map((item, idx) => (
-            <div key={item.id} className="bg-white rounded-3xl border-2 border-[#E8DFCE] p-6 sm:p-8 shadow-2xs space-y-5">
-              <div className="flex items-center gap-3">
-                <span className="w-9 h-9 rounded-xl bg-red-600 text-white text-[16px] font-black flex items-center justify-center shrink-0">
-                  {idx + 1}
-                </span>
-                <h3 className="font-sans text-[20px] sm:text-[22px] font-extrabold text-[#18181B]">
-                  {item.title}
-                </h3>
-              </div>
+          {lesson.grammar.map((item, idx) => {
+            const isInitialsGrammarItem =
+              isPhoneticsIntroLesson &&
+              (item.id === 'g-boya1-0-1' || item.title.toLowerCase().includes('thanh mẫu'));
+            const isFinalsGrammarItem =
+              isPhoneticsIntroLesson &&
+              (item.id === 'g-boya1-0-2' || item.title.toLowerCase().includes('vận mẫu'));
 
-              {/* Structure box */}
-              <div className="bg-[#FEFCE8] rounded-2xl p-5 border border-amber-300/70 space-y-1">
-                <span className="text-[13px] font-bold uppercase tracking-wider text-amber-900 block">
-                  Cấu trúc ngữ pháp
-                </span>
-                <p className="text-[17px] sm:text-[18px] font-bold text-[#18181B] font-mono">
-                  {item.structure}
+            if (isInitialsGrammarItem || isFinalsGrammarItem) {
+              return (
+                <div key={item.id} className="space-y-4">
+                  <PinyinChartBoard mode={isInitialsGrammarItem ? 'initials' : 'finals'} />
+                  <div className="bg-white rounded-2xl border border-[#E8DFCE] p-5 sm:p-6 space-y-3">
+                    <div className="flex items-center gap-3">
+                      <span className="w-8 h-8 rounded-xl bg-red-600 text-white text-[14px] font-black flex items-center justify-center shrink-0 tabular-nums">
+                        {idx + 1}
+                      </span>
+                      <h3 className="font-sans text-[17px] sm:text-[19px] font-extrabold text-[#18181B]">
+                        Ghi nhớ trọng tâm: {item.title.replace(/^\d+\.\s*/, '')}
+                      </h3>
+                    </div>
+                    <p className="text-[14.5px] sm:text-[15.5px] text-slate-700 leading-relaxed whitespace-pre-line">
+                      {item.explanation}
+                    </p>
+                  </div>
+                </div>
+              );
+            }
+
+            return (
+              <div key={item.id} className="bg-white rounded-3xl border-2 border-[#E8DFCE] p-6 sm:p-8 shadow-2xs space-y-5">
+                <div className="flex items-center gap-3">
+                  <span className="w-9 h-9 rounded-xl bg-red-600 text-white text-[16px] font-black flex items-center justify-center shrink-0">
+                    {idx + 1}
+                  </span>
+                  <h3 className="font-sans text-[20px] sm:text-[22px] font-extrabold text-[#18181B]">
+                    {item.title}
+                  </h3>
+                </div>
+
+                {/* Structure box */}
+                <div className="bg-[#FEFCE8] rounded-2xl p-5 border border-amber-300/70 space-y-1">
+                  <span className="text-[13px] font-bold uppercase tracking-wider text-amber-900 block">
+                    Cấu trúc ngữ pháp
+                  </span>
+                  <p className="text-[17px] sm:text-[18px] font-bold text-[#18181B] font-mono">
+                    {item.structure}
+                  </p>
+                </div>
+
+                {/* Explanation */}
+                <p className="text-[15.5px] sm:text-[16.5px] text-slate-700 leading-relaxed whitespace-pre-line">
+                  {item.explanation}
                 </p>
-              </div>
-
-              {/* Explanation */}
-              <p className="text-[15.5px] sm:text-[16.5px] text-slate-700 leading-relaxed whitespace-pre-line">
-                {item.explanation}
-              </p>
 
               {/* Examples */}
               <div className="space-y-3 pt-2">
@@ -720,7 +777,8 @@ export const LessonDetailView: React.FC<LessonDetailViewProps> = ({ lesson, onBa
                 </div>
               </div>
             </div>
-          ))}
+            );
+          })}
         </div>
       )}
 

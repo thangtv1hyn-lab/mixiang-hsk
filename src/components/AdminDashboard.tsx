@@ -26,6 +26,7 @@ import {
   Bot,
   ChevronRight,
   Image as ImageIcon,
+  PhoneCall,
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { useHSK } from '../context/HSKContext';
@@ -52,6 +53,7 @@ import { CardEditorModal } from './admin/CardEditorModal';
 import { AIFlashcardGeneratorModal } from './admin/AIFlashcardGeneratorModal';
 import { UserManagementModal } from './admin/UserManagementModal';
 import { UIEditorPanel } from './admin/UIEditorPanel';
+import { ConsultationLeadsPanel } from './admin/ConsultationLeadsPanel';
 import { speakChinese } from '../utils/audioSpeech';
 import { resolveCartoonAvatar } from '../utils/cartoonAvatars';
 import { estimateDataUrlKB } from '../utils/imageCompression';
@@ -62,6 +64,7 @@ type AdminTabId =
   | 'courses'
   | 'decks'
   | 'exams'
+  | 'consultations'
   | 'users'
   | 'students_tracking'
   | 'ui_editor';
@@ -111,6 +114,7 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenAiTutor })
     updateUserStatusAdmin,
     updateUserAdmin,
     deleteUserAdmin,
+    consultationLeads,
     userRole,
     setActiveTab,
   } = useHSK();
@@ -629,6 +633,14 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenAiTutor })
     {
       groupLabel: 'Quản trị & Giao diện',
       items: [
+        {
+          id: 'consultations',
+          label: 'Đăng ký tư vấn',
+          icon: PhoneCall,
+          count:
+            consultationLeads.filter((l) => l.status === 'new').length ||
+            consultationLeads.length,
+        },
         isAdmin
           ? {
               id: 'users',
@@ -667,6 +679,10 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenAiTutor })
     exams: {
       title: 'Ngân hàng Đề thi thử HSK',
       subtitle: 'Biên soạn đề thi nghe - đọc - viết - nói, nhập câu hỏi Excel hoặc tạo tự động bằng AI.',
+    },
+    consultations: {
+      title: 'Học viên Đăng ký Tư vấn',
+      subtitle: 'Xem danh sách học viên đăng ký tư vấn từ Trang Chủ, gọi điện trực tiếp, cập nhật trạng thái và lưu ghi chú.',
     },
     users: {
       title: 'Tài khoản & Phân quyền',
@@ -2047,7 +2063,12 @@ export const AdminDashboard: React.FC<AdminDashboardProps> = ({ onOpenAiTutor })
         )}
 
         {/* =============================================================== */}
-        {/* TAB 6: UI CUSTOMIZATION EDITOR                                  */}
+        {/* TAB 6: STUDENT CONSULTATION LEADS                               */}
+        {/* =============================================================== */}
+        {activeAdminTab === 'consultations' && <ConsultationLeadsPanel />}
+
+        {/* =============================================================== */}
+        {/* TAB 7: UI CUSTOMIZATION EDITOR                                  */}
         {/* =============================================================== */}
         {activeAdminTab === 'ui_editor' && <UIEditorPanel />}
       </div>

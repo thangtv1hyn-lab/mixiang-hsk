@@ -1,5 +1,9 @@
 import express from 'express';
 import dotenv from 'dotenv';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { ThinkingLevel, Type } from '@google/genai';
 import { generateWithFreeGemini } from './geminiClient.js';
 import authRoutes from './routes/authRoutes.js';
 import courseRoutes from './routes/courseRoutes.js';
@@ -27,6 +31,55 @@ app.get('/api/health', (_req, res) => {
     hasApiKey: !!process.env.GEMINI_API_KEY,
     time: new Date().toISOString(),
   });
+});
+
+// Standard Chinese Stroke-Order Data (MakeMeAHanzi / hanzi-writer-data)
+const requireFromServer = createRequire(import.meta.url);
+let hanziDataDir: string | null = null;
+try {
+  hanziDataDir = path.dirname(requireFromServer.resolve('hanzi-writer-data/package.json'));
+} catch {
+  hanziDataDir = null;
+}
+const hanziDataCache = new Map<string, { strokes: string[]; medians: number[][][]; radStrokes?: number[] }>();
+
+app.get('/api/hanzi-data/:char', async (req, res) => {
+  try {
+    const rawParam = String(req.params.char || '').trim();
+    const chars = Array.from(rawParam);
+    if (chars.length !== 1 || !/^[\u3400-\u9FFF\uF900-\uFAFF]$/.test(chars[0])) {
+      return res.status(400).json({ error: 'Ký tự Hán không hợp lệ.' });
+    }
+    const ch = chars[0];
+    const cached = hanziDataCache.get(ch);
+    if (cached) {
+      res.setHeader('Cache-Control', 'public, max-age=86400');
+      return res.json({ char: ch, ...cached });
+    }
+    if (!hanziDataDir) {
+      return res.status(404).json({ error: 'Kho dữ liệu bút thuận chưa khả dụng.' });
+    }
+    const filePath = path.join(hanziDataDir, `${ch}.json`);
+    const raw = await fs.readFile(filePath, 'utf8');
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed?.strokes) || !Array.isArray(parsed?.medians)) {
+      return res.status(404).json({ error: 'Không có dữ liệu nét viết cho chữ này.' });
+    }
+    const payload = {
+      strokes: parsed.strokes as string[],
+      medians: parsed.medians as number[][][],
+      radStrokes: Array.isArray(parsed.radStrokes) ? (parsed.radStrokes as number[]) : undefined,
+    };
+    if (hanziDataCache.size >= 600) {
+      const oldestKey = hanziDataCache.keys().next().value;
+      if (oldestKey) hanziDataCache.delete(oldestKey);
+    }
+    hanziDataCache.set(ch, payload);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    return res.json({ char: ch, ...payload });
+  } catch {
+    return res.status(404).json({ error: 'Chưa có dữ liệu bút thuận cho ký tự này.' });
+  }
 });
 
 // Mount full-stack HSK learning platform backend routes
@@ -145,10 +198,41 @@ Quy tắc trả lời:
   }
 });
 
-// AI Vocabulary Illustration Generator (100% Free Gemini API - Flat Vector SVG)
+// Helper to evaluate whether an AI-generated SVG actually depicts a rich visual illustration
+function evaluateSvgIllustrationQuality(svg: string): { ok: boolean; reason?: string; shapeCount: number } {
+  if (!svg || svg.length < 220) {
+    return { ok: false, reason: 'SVG quá ngắn', shapeCount: 0 };
+  }
+  const shapeMatches: string[] = svg.match(/<(path|circle|ellipse|rect|polygon|polyline|line)\b/gi) ?? [];
+  const shapeCount = shapeMatches.length;
+  if (shapeCount < 8) {
+    return { ok: false, reason: `Ít chi tiết hình khối (${shapeCount})`, shapeCount };
+  }
+  const textMatches: string[] = svg.match(/<text\b[^>]*>([\s\S]*?)<\/text>/gi) ?? [];
+  const totalTextChars = textMatches.reduce((sum: number, block: string) => {
+    const inner = block.replace(/<[^>]+>/g, '').trim();
+    return sum + inner.length;
+  }, 0);
+  if (textMatches.length > 4 || totalTextChars > 24) {
+    return { ok: false, reason: 'Lạm dụng chữ viết thay vì hình vẽ', shapeCount };
+  }
+  return { ok: true, shapeCount };
+}
+
+// AI Vocabulary Illustration Generator (100% Free Gemini 4 Hydrogen - Semantic Planned Flat Vector SVG)
 app.post('/api/gemini/vocab-image', async (req, res) => {
   try {
-    const { word, pinyin = '', meaning = '', exampleSentence = '' } = req.body || {};
+    const {
+      word,
+      pinyin = '',
+      sinoVietnamese = '',
+      meaning = '',
+      exampleSentence = '',
+      exampleMeaning = '',
+      category = '',
+      customHint = '',
+    } = req.body || {};
+
     if (!word || !String(word).trim()) {
       return res.status(400).json({ error: 'Vui lòng nhập Chữ Hán trước khi tạo ảnh minh họa AI.' });
     }
@@ -159,29 +243,138 @@ app.post('/api/gemini/vocab-image', async (req, res) => {
       });
     }
 
-    const prompt = `Bạn là họa sĩ minh họa giáo dục (Flat Vector Illustration Designer).
-Hãy vẽ một bức tranh minh họa trực quan, sinh động, dễ thương theo phong cách flat-vector / chibi hiện đại bằng mã SVG thuần để giúp học viên ghi nhớ từ vựng tiếng Trung sau:
-- Từ vựng: ${word}
-- Pinyin: ${pinyin}
-- Nghĩa tiếng Việt: ${meaning}
-- Ngữ cảnh ví dụ: ${exampleSentence}
+    const cleanWord = String(word).trim();
+    const cleanPinyin = String(pinyin || '').trim();
+    const cleanSino = String(sinoVietnamese || '').trim();
+    const cleanMeaning = String(meaning || '').trim();
+    const cleanEx = String(exampleSentence || '').trim();
+    const cleanExMeaning = String(exampleMeaning || '').trim();
+    const cleanCategory = String(category || '').trim();
+    const cleanCustomHint = String(customHint || '').trim();
 
-Yêu cầu kỹ thuật BẮT BUỘC:
-1. Trả về DUY NHẤT mã SVG hoàn chỉnh bắt đầu bằng <svg viewBox="0 0 400 300" width="400" height="300" xmlns="http://www.w3.org/2000/svg"> và kết thúc bằng </svg>. Không kèm markdown \`\`\`, không giải thích.
-2. Vẽ bối cảnh nền ấm áp (gradient nhẹ, mây/bàn/cảnh vật phù hợp ngữ nghĩa) và vật thể/nhân vật chính ở trung tâm rõ nét, nhiều chi tiết hình khối đẹp mắt (dùng linearGradient, circle, rect bo góc, path cong mượt).
-3. Bảng màu hài hòa, tươi sáng (đỏ son #C85A43, kem #F7F4EC, vàng ấm #F59E0B, xanh ngọc #10B981, xanh dương #3B82F6...).
-4. KHÔNG viết nhiều chữ dài lên tranh (chỉ được phép hiển thị tối đa 1 nhãn ký tự nhỏ nếu thật sự cần thiết như biển hiệu/từ "${word}").
-5. Tuyệt đối KHÔNG dùng <script>, <image>, <foreignObject> hay link ảnh ngoài.`;
+    const systemInstruction = `Bạn là họa sĩ minh họa từ điển tranh phong cách KAWAII CHIBI (Chibi Chinese Flashcard Illustrator) chuyên nghiệp.
+Nhiệm vụ tối thượng: Vẽ hình minh họa SVG THEO PHONG CÁCH CHIBI SIÊU DỄ THƯƠNG VÀ ĐÚNG SÁT NGHĨA CỤ THỂ của từ vựng tiếng Trung để người học nhìn tranh là thích thú và đoán ra ngay nghĩa từ.
 
-    const { text: rawText, model } = await generateWithFreeGemini({
-      contents: prompt,
-      preferFast: true,
-      timeoutMs: 20000,
-    });
+QUY TẮC PHONG CÁCH CHIBI BẮT BUỘC (ÁP DỤNG CHO MỌI TỪ VỰNG):
+1. TỶ LỆ & ĐẶC TRƯNG CHIBI CHUẨN:
+   - Nhân vật / động vật chibi tuân thủ tỷ lệ 2 đầu (2-head-tall chibi): đầu tròn bầu bĩnh to nổi bật (~50% chiều cao nhân vật), thân nhỏ mũm mĩm, tay chân ngắn bo tròn dễ thương.
+   - Đôi mắt chibi to long lanh (màu nâu đậm/đen kèm 1–2 chấm sáng trắng fill="#FFFFFF" tạo độ long lanh), đôi má ửng hồng (2 hình ellipse màu hồng đào fill="#FF9EB5" opacity="0.65"), miệng cười nhỏ xinh hoặc biểu cảm phóng đại dễ thương.
+   - Có thể mặc trang phục đời thường gọn gàng hoặc áo kiểu Trung Hoa hiện đại cách tân nhẹ nhàng (cổ tàu, búi tóc tròn nhỏ) để gần gũi với chủ đề học tiếng Trung.
+2. VẼ SÁT NGHĨA TỪ VỰNG THEO PHONG CÁCH CHIBI:
+   - Danh từ cụ thể (đồ vật, món ăn, trái cây, phương tiện, đồ dùng...): Vẽ vật thể đó ở trung tâm theo style Kawaii Chibi tròn trịa mềm mại, màu tươi sáng, CÓ KHUÔN MẶT CHIBI DỄ THƯƠNG (mắt tròn lấp lánh + má hồng + nụ cười nhỏ) HOẶC vẽ bé nhân vật chibi đang ôm/cầm/chỉ vào vật thể đó thật rõ nét (VD: 苹果 -> quả táo đỏ chibi mũm mĩm có lá xanh, cuống gỗ, vệt sáng bóng và mắt cười má hồng; 书 -> quyển sách mở chibi hoặc bé chibi đeo kính ôm sách; 飞机 -> máy bay chibi bầu bĩnh bay trên mây tròn).
+   - Động từ / Hành động (喝茶, 跑步, 睡觉, 写字, 买, 吃, 学习...): Vẽ bé nhân vật Chibi đáng yêu ĐANG THỰC HIỆN ĐÚNG ĐỘNG TÁC đó kèm đạo cụ rõ ràng và hiệu ứng chibi (VD: 喝茶 -> bé chibi hai tay nâng tách trà nóng bốc khói, mắt cười híp má hồng; 睡觉 -> bé chibi cuộn tròn trong chăn mềm gối đầu mắt nhắm kèm "Zzz").
+   - Tính từ / Trạng thái / Cảm xúc (冷, 热, 高兴, 累, 大, 小, 贵, 忙...): Vẽ bé Chibi với biểu cảm phóng đại cực kỳ trực quan (VD: 冷 -> bé chibi quàng khăn quấn áo run rẩy giữa bông tuyết xanh; 热 -> bé chibi má đỏ bừng, giọt mồ hôi xanh cầm quạt dưới mặt trời chibi cười tươi; 大/小 -> 2 nhân vật/vật chibi đối chiếu kích thước lớn-nhỏ rõ rệt).
+   - Thời gian / Địa điểm / Giao tiếp (明天, 早上, 你好, 谢谢, 学校, 医院...): Vẽ 1–2 bé Chibi trong bối cảnh mini chibi ấm áp (VD: 你好 -> 2 bé chibi mỉm cười vẫy tay chào nhau kèm lấp lánh nhỏ; 明天 -> bé chibi lật tờ lịch đón mặt trời mọc; 学校 -> bé chibi đeo balo bước vào cổng trường học mini).
+3. BỐ CỤC CHUẨN (viewBox="0 0 400 300"):
+   - Đặt chủ thể Chibi chính ở TRUNG TÂM trong vùng an toàn x: 55..345, y: 20..248, chiếm 62–75% diện tích khung hình.
+   - Giữ phần đáy y: 255..300 thoáng sạch (chỉ vẽ mặt đất/mặt bàn pastel và bóng đổ mềm hình ellipse) vì giao diện có nhãn chú thích ở mép dưới.
+4. KỸ THUẬT ĐỒ HỌA CHIBI VECTOR ĐẸP & SẮC NÉT:
+   - Dùng từ 22 đến 60 thẻ hình học (path cong Bezier mượt, ellipse, circle, rect bo góc, polygon), kết hợp <defs><linearGradient> nền pastel ấm áp nhẹ nhàng (kem sữa #FFF7EB, hồng đào nhạt #FFE8E5, xanh mint #E6F7F2, xanh trời dịu #E8F4FF...) và khối sáng tối mềm mại.
+   - Dùng viền nét nâu sô-cô-la ấm áp kiểu truyện tranh chibi (stroke="#3A2618" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round"), kết hợp chấm sáng mắt trắng, má hồng, và 2–4 chi tiết trang trí nhỏ (ngôi sao lấp lánh, trái tim nhỏ, mây tròn, vạch chuyển động) để tranh sinh động như sticker chibi cao cấp.
+5. CẤM GIAN LẬN BẰNG CHỮ VIẾT:
+   - TUYỆT ĐỐI KHÔNG viết từ tiếng Trung "${cleanWord}", Pinyin hay nghĩa tiếng Việt lên tranh thay cho hình vẽ!
+   - Chỉ được phép dùng ký hiệu siêu ngắn nếu cảnh chibi cần (VD: "Zzz", "?", "!", "12:00", "¥", số trên tờ lịch).
+6. AN TOÀN: Tuyệt đối không dùng <script>, <image>, <foreignObject>, link ngoài hay event handler.`;
 
-    const cleanSvg = sanitizeSvgMarkup(rawText);
+    const buildUserPrompt = (retryReason?: string) => {
+      const lines = [
+        `Hãy phân tích nghĩa và vẽ tranh minh họa SVG PHONG CÁCH CHIBI DỄ THƯƠNG, sát nghĩa cho từ vựng tiếng Trung sau:`,
+        `- Chữ Hán: ${cleanWord}`,
+        cleanPinyin ? `- Pinyin: ${cleanPinyin}` : '',
+        cleanSino ? `- Hán Việt: ${cleanSino}` : '',
+        cleanMeaning ? `- Nghĩa tiếng Việt (QUAN TRỌNG NHẤT): ${cleanMeaning}` : '',
+        cleanCategory ? `- Chủ đề: ${cleanCategory}` : '',
+        cleanEx ? `- Câu ví dụ tiếng Trung: ${cleanEx}` : '',
+        cleanExMeaning ? `- Nghĩa câu ví dụ: ${cleanExMeaning}` : '',
+        cleanCustomHint
+          ? `- YÊU CẦU CẢNH VẼ CỤ THỂ CỦA GIÁO VIÊN/HỌC VIÊN (ƯU TIÊN TUYỆT ĐỐI, VẪN GIỮ PHONG CÁCH CHIBI): ${cleanCustomHint}`
+          : '',
+        retryReason
+          ? `\nLƯU Ý SỬA LỖI TỪ LẦN VẼ TRƯỚC (${retryReason}): Hãy vẽ lại theo phong cách Chibi đáng yêu với tối thiểu 24 chi tiết hình khối rõ ràng (mắt long lanh chấm sáng, má hồng, đường nét tròn mềm), mô tả đúng vật thể/hành động của nghĩa "${cleanMeaning || cleanWord}", KHÔNG viết chữ giải thích lên tranh!`
+          : '',
+      ].filter(Boolean);
+      return lines.join('\n');
+    };
 
-    if (!cleanSvg || cleanSvg.length < 80) {
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        wordCategory: {
+          type: Type.STRING,
+          description:
+            'Phân loại từ: concrete_object, action_verb, person_animal, place_scene, adjective_emotion, hoặc time_number_abstract',
+        },
+        sceneConcept: {
+          type: Type.STRING,
+          description:
+            'Mô tả ngắn gọn 1 câu bằng tiếng Việt về cảnh minh họa phong cách Chibi sát nghĩa từ vựng.',
+        },
+        keyVisualElements: {
+          type: Type.ARRAY,
+          items: { type: Type.STRING },
+          description: 'Danh sách 3-5 chi tiết hình ảnh chibi nhận diện chính xuất hiện trong tranh.',
+        },
+        svg: {
+          type: Type.STRING,
+          description:
+            'Mã SVG phong cách Chibi hoàn chỉnh bắt đầu bằng <svg viewBox="0 0 400 300" width="400" height="300" xmlns="http://www.w3.org/2000/svg"> và kết thúc bằng </svg>.',
+        },
+      },
+      required: ['wordCategory', 'sceneConcept', 'keyVisualElements', 'svg'],
+    };
+
+    let cleanSvg = '';
+    let sceneConcept = '';
+    let keyVisualElements: string[] = [];
+    let usedModel = '';
+    let retryHint: string | undefined;
+
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const { text: rawText, model } = await generateWithFreeGemini({
+        contents: buildUserPrompt(retryHint),
+        systemInstruction,
+        responseMimeType: 'application/json',
+        responseSchema,
+        thinkingLevel: ThinkingLevel.MEDIUM,
+        preferFast: false,
+        timeoutMs: 28000,
+      });
+
+      usedModel = model;
+      let candidateSvg = '';
+
+      try {
+        const parsed = JSON.parse(rawText);
+        if (typeof parsed?.svg === 'string') {
+          candidateSvg = sanitizeSvgMarkup(parsed.svg);
+        }
+        if (typeof parsed?.sceneConcept === 'string') {
+          sceneConcept = parsed.sceneConcept.trim();
+        }
+        if (Array.isArray(parsed?.keyVisualElements)) {
+          keyVisualElements = parsed.keyVisualElements
+            .filter((x: unknown) => typeof x === 'string')
+            .slice(0, 6);
+        }
+      } catch {
+        // Fallback if model returned raw SVG directly
+        candidateSvg = sanitizeSvgMarkup(rawText);
+      }
+
+      const check = evaluateSvgIllustrationQuality(candidateSvg);
+      if (check.ok) {
+        cleanSvg = candidateSvg;
+        break;
+      }
+
+      // Keep best attempt in case retry fails, and pass exact reason into retry
+      if (candidateSvg.length > cleanSvg.length) {
+        cleanSvg = candidateSvg;
+      }
+      retryHint = check.reason;
+    }
+
+    if (!cleanSvg || cleanSvg.length < 100) {
       return res.status(502).json({
         error: 'AI chưa tạo được tranh minh họa hợp lệ. Vui lòng bấm tạo lại.',
       });
@@ -194,7 +387,9 @@ Yêu cầu kỹ thuật BẮT BUỘC:
     return res.json({
       svg: cleanSvg,
       dataUrl,
-      model,
+      sceneConcept,
+      keyVisualElements,
+      model: usedModel,
       aiPowered: true,
     });
   } catch (error: any) {
@@ -205,69 +400,185 @@ Yêu cầu kỹ thuật BẮT BUỘC:
   }
 });
 
-// AI Pronunciation & Tone Evaluation Endpoint (Free Gemini API)
+// AI Pronunciation & Tone Evaluation Endpoint (Free Gemini API — Audio + Real-time STT)
 app.post('/api/gemini/evaluate-pronunciation', async (req, res) => {
   try {
-    const { targetWord, pinyin, meaning, recognizedText } = req.body || {};
+    const {
+      targetWord,
+      pinyin = '',
+      meaning = '',
+      recognizedText = '',
+      audioBase64 = '',
+      audioMimeType = 'audio/webm',
+      confidence,
+    } = req.body || {};
 
-    if (!targetWord) {
-      return res.status(400).json({ error: 'targetWord is required' });
+    if (!targetWord || !String(targetWord).trim()) {
+      return res.status(400).json({ error: 'Vui lòng cung cấp từ vựng mẫu (targetWord) để chấm phát âm.' });
     }
-
-    const fallbackEvaluation = () => {
-      const matches =
-        recognizedText &&
-        String(recognizedText).trim().toLowerCase().includes(String(targetWord).trim().toLowerCase());
-      return {
-        score: matches ? 95 : 82,
-        accuracy: matches ? 'Xuất sắc' : 'Tốt',
-        feedback: matches
-          ? `Phát âm rất tốt! Bạn đã phát âm chính xác từ "${targetWord}" (${pinyin || ''}).`
-          : `Bạn đã phát âm "${recognizedText || targetWord}" cho từ chuẩn "${targetWord}" (${pinyin || ''}). Hãy chú ý giữ độ vang của vận mẫu và thanh điệu chuẩn nhé!`,
-        tips: 'Luyện tập nghe lại âm mẫu, mở khẩu hình tròn đều và giữ thanh 1 ngân cao, thanh 4 dứt khoát.',
-      };
-    };
 
     if (!process.env.GEMINI_API_KEY) {
-      return res.json(fallbackEvaluation());
-    }
-
-    const prompt = `Học viên tiếng Trung đang luyện phát âm từ vựng sau:
-- Từ vựng (Hán tự): ${targetWord}
-- Pinyin: ${pinyin || ''}
-- Nghĩa tiếng Việt: ${meaning || ''}
-- Chữ thu được từ giọng nói của học viên (Speech Recognition): "${recognizedText || '(học viên chưa nói rõ)'}"
-
-Hãy đánh giá và trả về kết quả JSON với cấu trúc:
-{
-  "score": số điểm từ 0 đến 100 dựa trên độ tương đồng và phát âm,
-  "accuracy": "Xuất sắc" | "Tốt" | "Khá" | "Cần cố gắng",
-  "feedback": "Nhận xét chi tiết bằng tiếng Việt về thanh điệu và ngữ âm",
-  "tips": "Lời khuyên ngắn gọn để phát âm chuẩn xác hơn (vị trí lưỡi, khẩu hình miệng, thanh điệu)"
-}`;
-
-    try {
-      const { text: raw } = await generateWithFreeGemini({
-        contents: prompt,
-        responseMimeType: 'application/json',
-        preferFast: true,
-        timeoutMs: 12000,
+      return res.status(503).json({
+        error: 'Hệ thống chưa cấu hình GEMINI_API_KEY cho tính năng chấm phát âm AI.',
       });
-
-      const text = (raw || '{}').replace(/```json/g, '').replace(/```/g, '').trim();
-      const parsed = JSON.parse(text);
-      return res.json(parsed);
-    } catch (aiErr: any) {
-      console.warn('Evaluate pronunciation AI fallback:', aiErr?.message);
-      return res.json(fallbackEvaluation());
     }
-  } catch (error: any) {
-    console.error('Evaluate pronunciation error:', error);
+
+    const cleanTarget = String(targetWord).trim();
+    const cleanPinyin = String(pinyin || '').trim();
+    const cleanMeaning = String(meaning || '').trim();
+    const cleanTranscript = String(recognizedText || '').trim();
+    const cleanAudio = typeof audioBase64 === 'string' ? audioBase64.trim() : '';
+    const allowedMime = /^audio\/(webm|ogg|mp4|mpeg|wav|aac|flac)(;.*)?$/i.test(String(audioMimeType))
+      ? String(audioMimeType).split(';')[0]
+      : 'audio/webm';
+
+    if (!cleanTranscript && !cleanAudio) {
+      return res.status(400).json({
+        error: 'Chưa nhận được giọng đọc từ micro. Vui lòng nói rõ vào micro và thử lại.',
+      });
+    }
+
+    const prompt = `Bạn là giáo viên thanh điệu & ngữ âm tiếng Trung chuẩn Bắc Kinh (HSK Pronunciation Coach).
+Học viên đang luyện đọc từ vựng sau:
+- Từ mục tiêu (Hán tự): ${cleanTarget}
+- Pinyin chuẩn (kèm thanh điệu): ${cleanPinyin || '(không có)'}
+- Nghĩa tiếng Việt: ${cleanMeaning || '(không có)'}
+- Văn bản nhận diện trực tiếp từ Web Speech API (zh-CN): "${cleanTranscript || '(không thu được chữ từ STT — hãy nghe trực tiếp file ghi âm đính kèm)'}"${
+      typeof confidence === 'number' ? `\n- Độ tin cậy STT: ${Math.round(confidence * 100)}%` : ''
+    }
+
+NHIỆM VỤ CHẤM ĐIỂM NGHIÊM TÚC & CHÍNH XÁC:
+1. Nếu có file âm thanh đính kèm, hãy NGHE TRỰC TIẾP đường nét cao độ (thanh 1 cao đều 55, thanh 2 lên 35, thanh 3 trầm bổng 214, thanh 4 xuống mạnh 51, thanh nhẹ), âm bật hơi (p, t, k, q, ch, c), âm mặt lưỡi (j, q, x) và âm uốn lưỡi (zh, ch, sh, r). Nếu âm thanh im lặng hoặc chỉ là tiếng ồn không có giọng nói, hãy chấm điểm rất thấp (0-20) và nhắc học viên nói to rõ hơn!
+2. So sánh với văn bản nhận diện (nếu có): nếu đọc sai hẳn sang từ khác hoặc thiếu âm tiết, trừ điểm thẳng tay theo mức độ sai.
+3. Đánh giá chi tiết từng âm tiết trong từ mục tiêu và đưa ra nhận xét, lời khuyên sửa khẩu hình/vị trí lưỡi ngắn gọn, dễ hiểu bằng tiếng Việt.`;
+
+    const responseSchema = {
+      type: Type.OBJECT,
+      properties: {
+        score: {
+          type: Type.INTEGER,
+          description: 'Điểm tổng thể từ 0 đến 100.',
+        },
+        toneScore: {
+          type: Type.INTEGER,
+          description: 'Điểm độ chuẩn thanh điệu (4 thanh + thanh nhẹ) từ 0 đến 100.',
+        },
+        clarityScore: {
+          type: Type.INTEGER,
+          description: 'Điểm độ rõ thanh mẫu & vận mẫu từ 0 đến 100.',
+        },
+        accuracy: {
+          type: Type.STRING,
+          description: 'Xếp loại: "Xuất sắc", "Tốt", "Khá", hoặc "Cần cố gắng".',
+        },
+        heardText: {
+          type: Type.STRING,
+          description: 'Chữ Hán hoặc Pinyin thực tế nghe/nhận diện được từ học viên.',
+        },
+        toneBreakdown: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              syllable: { type: Type.STRING, description: 'Âm tiết Pinyin (VD: nǐ, hǎo)' },
+              expectedTone: { type: Type.STRING, description: 'VD: Thanh 3 (214)' },
+              status: { type: Type.STRING, description: 'correct | warning | incorrect' },
+              note: { type: Type.STRING, description: 'Nhận xét ngắn gọn bằng tiếng Việt' },
+            },
+            required: ['syllable', 'expectedTone', 'status', 'note'],
+          },
+          description: 'Phân tích từng âm tiết của từ mục tiêu.',
+        },
+        feedback: {
+          type: Type.STRING,
+          description: 'Nhận xét chi tiết bằng tiếng Việt về thanh điệu và ngữ âm.',
+        },
+        tips: {
+          type: Type.STRING,
+          description: 'Lời khuyên cụ thể bằng tiếng Việt để đọc chuẩn hơn (khẩu hình, vị trí lưỡi, cao độ).',
+        },
+      },
+      required: [
+        'score',
+        'toneScore',
+        'clarityScore',
+        'accuracy',
+        'heardText',
+        'toneBreakdown',
+        'feedback',
+        'tips',
+      ],
+    };
+
+    const contents = cleanAudio
+      ? {
+          parts: [
+            {
+              inlineData: {
+                mimeType: allowedMime,
+                data: cleanAudio,
+              },
+            },
+            { text: prompt },
+          ],
+        }
+      : prompt;
+
+    const { text: raw, model } = await generateWithFreeGemini({
+      contents,
+      responseMimeType: 'application/json',
+      responseSchema,
+      thinkingLevel: ThinkingLevel.LOW,
+      preferFast: !cleanAudio,
+      timeoutMs: cleanAudio ? 22000 : 14000,
+    });
+
+    const cleanJson = (raw || '{}').replace(/```json/g, '').replace(/```/g, '').trim();
+    const parsed = JSON.parse(cleanJson);
+    const clampedScore = Math.max(0, Math.min(100, Math.round(Number(parsed.score) || 0)));
+    const clampedTone = Math.max(
+      0,
+      Math.min(100, Math.round(Number(parsed.toneScore ?? clampedScore) || 0))
+    );
+    const clampedClarity = Math.max(
+      0,
+      Math.min(100, Math.round(Number(parsed.clarityScore ?? clampedScore) || 0))
+    );
+
     return res.json({
-      score: 80,
-      accuracy: 'Khá',
-      feedback: 'Đã nhận được phát âm của bạn. Hãy tiếp tục luyện tập nhé!',
-      tips: 'Luyện tập phát âm thanh 1 ngân dài và thanh 4 dứt khoát.',
+      score: clampedScore,
+      toneScore: clampedTone,
+      clarityScore: clampedClarity,
+      accuracy:
+        typeof parsed.accuracy === 'string' && parsed.accuracy.trim()
+          ? parsed.accuracy.trim()
+          : clampedScore >= 85
+          ? 'Xuất sắc'
+          : clampedScore >= 70
+          ? 'Tốt'
+          : clampedScore >= 50
+          ? 'Khá'
+          : 'Cần cố gắng',
+      heardText:
+        typeof parsed.heardText === 'string' && parsed.heardText.trim()
+          ? parsed.heardText.trim()
+          : cleanTranscript || '(đã phân tích âm thanh)',
+      toneBreakdown: Array.isArray(parsed.toneBreakdown) ? parsed.toneBreakdown.slice(0, 8) : [],
+      feedback:
+        typeof parsed.feedback === 'string' && parsed.feedback.trim()
+          ? parsed.feedback.trim()
+          : 'Đã hoàn tất phân tích phát âm của bạn.',
+      tips:
+        typeof parsed.tips === 'string' && parsed.tips.trim()
+          ? parsed.tips.trim()
+          : 'Hãy nghe lại âm mẫu và giữ rõ độ cao thấp của từng thanh điệu.',
+      model,
+      aiPowered: true,
+    });
+  } catch (error: any) {
+    console.error('Evaluate pronunciation error:', error?.message || error);
+    return res.status(502).json({
+      error: 'Không thể kết nối AI chấm phát âm lúc này. Vui lòng thử bấm ghi âm lại sau vài giây.',
     });
   }
 });
