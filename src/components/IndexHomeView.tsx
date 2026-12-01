@@ -28,14 +28,44 @@ interface IndexHomeViewProps {
   onCloseExternalConsultation?: () => void;
 }
 
-// 6-stroke SVG definition for the character "米" (mǐ - Mễ / Hạt gạo) in standard Chinese stroke order
-const MI_STROKES: Array<{ d: string; label: string }> = [
-  { d: 'M 32 32 C 37 37, 41 42, 43 46', label: 'Nét 1: Chấm trái (点)' },
-  { d: 'M 70 30 C 66 36, 61 42, 57 46', label: 'Nét 2: Phẩy phải (撇)' },
-  { d: 'M 20 52 L 80 52', label: 'Nét 3: Ngang (横)' },
-  { d: 'M 50 18 L 50 85', label: 'Nét 4: Sổ giữa (竖)' },
-  { d: 'M 48 52 C 40 64, 30 74, 20 81', label: 'Nét 5: Phẩy dưới (撇)' },
-  { d: 'M 52 52 C 60 64, 70 74, 80 81', label: 'Nét 6: Mác dưới (捺)' },
+// 9-stroke SVG definition for the character "香" (xiāng - Hương / Hương thơm) in standard Chinese stroke order
+const XIANG_STROKES: Array<{ d: string; label: string }> = [
+  {
+    d: 'M 507 729 Q 585 760 637 767 Q 655 767 659 774 Q 663 784 652 797 Q 598 842 562 842 Q 555 838 553 828 Q 547 785 311 697 Q 304 696 298 692 Q 292 683 298 680 Q 302 680 461 715 L 507 729 Z',
+    label: 'Nét 1: Phẩy nằm (平撇)',
+  },
+  {
+    d: 'M 546 574 Q 628 584 744 585 Q 808 582 816 594 Q 820 604 804 618 Q 753 654 717 646 Q 644 630 530 610 L 480 602 Q 350 583 196 562 Q 175 559 191 543 Q 204 530 222 525 Q 243 521 258 525 Q 339 549 431 561 L 546 574 Z',
+    label: 'Nét 2: Ngang (横)',
+  },
+  {
+    d: 'M 530 610 Q 536 659 549 685 Q 555 694 544 707 Q 528 720 507 729 C 480 742 448 742 461 715 Q 479 685 480 602 L 481 542 Q 480 460 474 428 Q 473 418 489 378 Q 499 363 513 371 Q 526 383 523 466 Q 522 515 525 559 L 530 610 Z',
+    label: 'Nét 3: Sổ thẳng (竖)',
+  },
+  {
+    d: 'M 431 561 Q 404 501 295 415 Q 177 337 107 299 Q 89 289 105 285 Q 135 278 242 327 Q 317 372 381 429 Q 429 472 458 513 Q 470 531 481 542 C 504 568 463 623 431 561 Z',
+    label: 'Nét 4: Phẩy trái (撇)',
+  },
+  {
+    d: 'M 525 559 Q 622 459 728 367 Q 752 345 789 346 Q 858 346 928 364 Q 946 367 947 372 Q 948 379 934 383 Q 733 449 731 451 Q 611 520 546 574 C 523 593 504 580 525 559 Z',
+    label: 'Nét 5: Mác phải (捺)',
+  },
+  {
+    d: 'M 385 319 Q 366 335 343 340 Q 334 341 329 334 Q 326 330 333 320 Q 369 239 341 87 Q 328 60 335 32 Q 344 2 354 -9 Q 364 -21 373 -8 Q 382 4 386 25 L 392 59 Q 395 75 395 163 L 395 190 Q 395 265 398 289 C 400 308 400 308 385 319 Z',
+    label: 'Nét 6: Sổ bộ Nhật (竖)',
+  },
+  {
+    d: 'M 571 40 Q 602 0 625 -36 Q 634 -54 645 -53 Q 660 -52 675 -20 Q 691 17 688 61 Q 681 130 674 258 Q 673 286 689 308 Q 698 320 689 329 Q 671 348 622 370 Q 606 379 590 370 Q 527 343 385 319 C 355 314 368 285 398 289 Q 434 293 571 323 Q 596 327 609 318 Q 621 306 622 90 Q 621 74 620 63 Q 617 54 611 51 C 597 25 553 64 571 40 Z',
+    label: 'Nét 7: Ngang gập (横折)',
+  },
+  {
+    d: 'M 395 163 Q 401 162 410 163 Q 498 178 562 186 Q 587 190 577 204 Q 567 219 539 224 Q 514 227 470 215 Q 430 202 395 190 C 367 180 365 165 395 163 Z',
+    label: 'Nét 8: Ngang giữa (横)',
+  },
+  {
+    d: 'M 386 25 Q 392 24 403 26 Q 458 36 571 40 C 601 41 614 42 611 51 Q 612 60 582 81 Q 566 91 535 84 Q 456 68 392 59 C 362 55 356 26 386 25 Z',
+    label: 'Nét 9: Ngang đáy đóng (横)',
+  },
 ];
 
 export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
@@ -52,9 +82,9 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
     submitConsultationLead,
   } = useHSK();
 
-  // Stroke animation state for "米"
+  // Stroke animation state for "香"
   const [isAnimatingStrokes, setIsAnimatingStrokes] = useState(false);
-  const [visibleStrokeCount, setVisibleStrokeCount] = useState<number>(MI_STROKES.length);
+  const [visibleStrokeCount, setVisibleStrokeCount] = useState<number>(XIANG_STROKES.length);
 
   // Consultation Registration Modal (for K24 Admission & Top Bar "Đăng ký")
   const [isConsultModalOpen, setIsConsultModalOpen] = useState(false);
@@ -104,7 +134,7 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
     onCloseExternalConsultation?.();
   };
 
-  // Trigger step-by-step stroke order animation for "米"
+  // Trigger step-by-step stroke order animation for "香"
   const handlePlayStrokeOrder = () => {
     setIsAnimatingStrokes(true);
     setVisibleStrokeCount(0);
@@ -112,7 +142,7 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
 
   useEffect(() => {
     if (!isAnimatingStrokes) return;
-    if (visibleStrokeCount < MI_STROKES.length) {
+    if (visibleStrokeCount < XIANG_STROKES.length) {
       const timer = setTimeout(() => {
         setVisibleStrokeCount((prev) => prev + 1);
       }, 420);
@@ -352,7 +382,7 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
                 {/* Ô Mễ Tự (Mi-zi-ge) Square Box */}
                 <div
                   onClick={handlePlayStrokeOrder}
-                  title="Bấm để xem thứ tự nét viết chữ 米 (Mễ)"
+                  title="Bấm để xem thứ tự nét viết chữ 香 (Hương)"
                   className="w-44 h-44 sm:w-48 sm:h-48 mx-auto my-5 rounded-2xl bg-[#F5F0E4] border-2 border-[#E2D8C1] relative flex items-center justify-center cursor-pointer select-none overflow-hidden group"
                 >
                   {/* Mi-zi-ge SVG Guide Lines */}
@@ -404,33 +434,31 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
                     <svg
                       viewBox="0 0 100 100"
                       className="relative z-10 w-32 h-32 sm:w-36 sm:h-36"
-                      aria-label="Mô phỏng nét viết chữ Mễ"
+                      aria-label="Mô phỏng nét viết chữ Hương"
                     >
-                      {MI_STROKES.map((s, idx) => (
-                        <path
-                          key={idx}
-                          d={s.d}
-                          fill="none"
-                          stroke={idx === visibleStrokeCount - 1 ? '#C85A43' : '#BDB4A2'}
-                          strokeWidth="7.5"
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          className="transition-opacity duration-200"
-                          style={{
-                            opacity: idx < visibleStrokeCount ? 1 : 0.12,
-                          }}
-                        />
-                      ))}
+                      <g transform="translate(8, 8) scale(0.08203, 0.08203) translate(0, 900) scale(1, -1)">
+                        {XIANG_STROKES.map((s, idx) => (
+                          <path
+                            key={idx}
+                            d={s.d}
+                            fill={idx === visibleStrokeCount - 1 ? '#C85A43' : '#BDB4A2'}
+                            className="transition-opacity duration-200"
+                            style={{
+                              opacity: idx < visibleStrokeCount ? 1 : 0.12,
+                            }}
+                          />
+                        ))}
+                      </g>
                     </svg>
                   ) : (
                     <span className="relative z-10 font-serif text-[96px] sm:text-[106px] leading-none text-[#C4BBB0] group-hover:text-[#A89D8F] transition-colors select-none">
-                      米
+                      香
                     </span>
                   )}
 
                   {isAnimatingStrokes && visibleStrokeCount > 0 && (
                     <span className="absolute bottom-2 inset-x-2 text-center text-[11px] font-bold text-[#C85A43] bg-white/90 py-0.5 px-2 rounded-md shadow-2xs">
-                      {MI_STROKES[Math.min(visibleStrokeCount - 1, MI_STROKES.length - 1)].label}
+                      {XIANG_STROKES[Math.min(visibleStrokeCount - 1, XIANG_STROKES.length - 1)].label}
                     </span>
                   )}
                 </div>
@@ -438,14 +466,14 @@ export const IndexHomeView: React.FC<IndexHomeViewProps> = ({
                 {/* Pinyin & Sino-Vietnamese Caption */}
                 <div className="text-center space-y-3">
                   <div className="text-[15px] font-extrabold text-[#1C1E21]">
-                    mǐ (Hán Việt: Mễ - Hạt gạo)
+                    xiāng (Hán Việt: Hương - Hương thơm)
                   </div>
 
                   {/* Interactive Audio & Stroke Buttons */}
                   <div className="flex items-center justify-center gap-2.5">
                     <button
                       type="button"
-                      onClick={() => speakChinese('米')}
+                      onClick={() => speakChinese('香')}
                       className="px-4 py-1.5 rounded-full bg-[#FCECE8] hover:bg-[#F5D5CC] text-[#C85A43] text-[12px] font-bold inline-flex items-center gap-1.5 transition-colors cursor-pointer"
                     >
                       <Volume2 className="w-3.5 h-3.5 shrink-0" />
