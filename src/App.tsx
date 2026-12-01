@@ -129,7 +129,7 @@ function MainAppContent() {
               className="flex items-center gap-3 text-left group cursor-pointer"
             >
               {resolveSafeSiteImage(siteUIConfig.headerLogoUrl, '') ? (
-                <div className="w-11 h-11 rounded-full bg-white border border-[#EAE5DC] overflow-hidden flex items-center justify-center shadow-xs transition-opacity group-hover:opacity-90 shrink-0">
+                <div className="w-11 h-11 rounded-md bg-white border border-[#EAE5DC] overflow-hidden flex items-center justify-center shadow-xs transition-opacity group-hover:opacity-90 shrink-0">
                   <img
                     src={resolveSafeSiteImage(siteUIConfig.headerLogoUrl, '')}
                     alt={siteUIConfig.brandName || 'MiXiangg HSK'}
@@ -144,7 +144,7 @@ function MainAppContent() {
                 </div>
               ) : (
                 <div
-                  className="w-11 h-11 rounded-full text-white flex items-center justify-center font-serif text-[22px] font-bold shadow-xs transition-opacity group-hover:opacity-90 shrink-0"
+                  className="w-11 h-11 rounded-md text-white flex items-center justify-center font-serif text-[22px] font-bold shadow-xs transition-opacity group-hover:opacity-90 shrink-0"
                   style={{ backgroundColor: siteUIConfig.primaryColor || '#C85A43' }}
                 >
                   米
